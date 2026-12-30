@@ -60,7 +60,7 @@ function fixture({readError=false,progressError=false,editError=false,cleanupErr
   };
   return {calls,call};
 }
-const photo={message:{chat:{id:500},message_id:13,photo:[{file_id:'image'}]}};
+const photo={message:{chat:{id:500,type:'private'},from:{id:500},message_id:13,photo:[{file_id:'image'}]}};
 
 test('failed Telegram progress message cannot suppress Story processing',async()=>{
   const f=fixture({progressError:true});
@@ -90,7 +90,7 @@ test('failed publication UI status edit never changes v7 webhook response',async
 });
 test('optional picker cleanup failures cannot hide the real picker handling',async()=>{
   const f=fixture({supportedImage:false,cleanupError:true});
-  const response=await f.call({message:{chat:{id:500},message_id:31,
+  const response=await f.call({message:{chat:{id:500,type:'private'},from:{id:500},message_id:31,
     users_shared:{users:[{user_id:50}]}}});
   assert.equal(response.code,200);
   assert.equal(f.calls.base,1);
@@ -102,4 +102,15 @@ test('failed real Story creation cannot be claimed as published by visual UI',as
   assert.equal(response.code,200); // Mock v7 JSON response is the source of truth.
   assert.equal(response.payload.ok,false);
   assert.equal(f.calls.base,1);
+});
+
+test('group media must not trigger private story progress or audience notifications',async()=>{
+ const f=fixture();
+ await f.call({message:{chat:{id:-55,type:'group'},from:{id:500},message_id:77,video:{file_id:'group-video'}}});
+ assert.equal(f.calls.base,1); assert.equal(f.calls.progress,0);assert.equal(f.calls.edits,0);assert.equal(f.calls.cleanups,0);
+});
+test('private video follows the same protected feedback flow as a photo',async()=>{
+ const f=fixture();
+ const response=await f.call({message:{chat:{id:500,type:'private'},from:{id:500},message_id:78,video:{file_id:'video'}}});
+ assert.equal(response.payload.story_id,321);assert.equal(f.calls.progress,1);assert.equal(f.calls.edits,1);
 });
