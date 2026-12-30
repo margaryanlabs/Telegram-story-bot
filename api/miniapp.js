@@ -1,3 +1,4 @@
+import {privateRequestUser} from '../lib/vetogram-private-auth.js';
 import {businessConnectionReadiness} from '../lib/vetogram-business-readiness.js';
 import crypto from 'node:crypto';
 import { publishPhotoStory, publishPhotoStoryUserSession, deleteStoryUserSession, friendlyPublishError, STORY_PERIOD_SECONDS } from '../lib/story-app-publisher.js';
@@ -500,7 +501,7 @@ export default async function handler(req, res) {
   }
 
   const initData = String(req.headers['x-telegram-init-data'] || '');
-  const user = validateInitData(initData, token);
+  const user = privateRequestUser(req, token, validateInitData);
   if (!user) {
     res.status(401).json({ ok: false, error: 'Open Vetogram inside Telegram' });
     return;
@@ -634,6 +635,7 @@ export default async function handler(req, res) {
       }
       if(settings.audience==='standard'&&!body.portalLink)return res.status(409).json({ok:false,error:'Выбери явную аудиторию. Настройки Telegram автоматически не импортируются.'});
       if (settings.picking) return res.status(409).json({ok:false,error:'Заверши выбор аудитории в боте.'});
+      if(body.confirmedProtect!==undefined && Boolean(body.confirmedProtect)!==Boolean(settings.protect))return res.status(409).json({ok:false,error:'Настройка защиты изменилась. Проверь её перед публикацией.'});
       if(body.confirmedAudience && (body.confirmedAudience!==settings.audience || JSON.stringify(body.confirmedSelected||[])!==JSON.stringify(settings.selected||[]) || JSON.stringify(body.confirmedExcluded||[])!==JSON.stringify(settings.excluded||[])))
         return res.status(409).json({ok:false,error:'Аудитория изменилась. Проверь её перед публикацией.'});
       if (settings.processing) {
@@ -707,6 +709,7 @@ export default async function handler(req, res) {
             businessConnectionId: pre.bc,
             imageBuffer,
             mediaType,
+            videoEdit: mediaType==='video'?body.videoEdit:undefined,
             caption,
             audience: pre.audience,
             selected: pre.selected,
@@ -722,6 +725,7 @@ export default async function handler(req, res) {
             ownerId: String(chatId),
             imageBuffer,
             mediaType,
+            videoEdit: mediaType==='video'?body.videoEdit:undefined,
             caption,
             audience: pre.audience,
             selected: pre.selected,

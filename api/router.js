@@ -4,6 +4,7 @@
  * No authorization, webhook, or persistence operations happen here.
  */
 const endpointLoaders = {
+  "private-session": () => import("./private-session.js"),
   "automation-run": () => import("./automation-run.js"),
   "automations": () => import("./automations.js"),
   "business-wizard": () => import("./business-wizard.js"),
