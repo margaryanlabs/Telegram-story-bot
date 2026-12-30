@@ -1425,10 +1425,10 @@ export default async function handler(req, res) {
       const requestId = Number(message.users_shared.request_id);
       await removePicker(token, chatId, settings);
 
-      if (!usernames.length) {
+      if (!usernames.length || missing > 0) {
         const next = { ...settings, picking: '', pickerMessage: null };
         await saveSettings(token, chatId, origin, next);
-        await showPanel(token, chatId, origin, next, '⚠️ У выбранных людей нет доступных @username. Telegram не даёт боту достаточно данных для автоматической Story-приватности. Пришли их @username одним сообщением.');
+        await showPanel(token, chatId, origin, next, '⚠️ Выбор не сохранён: у части пользователей нет доступного @username. Прежняя аудитория не изменена. Не публикуй Story, пока не проверишь весь список исключений.');
         res.status(200).json({ ok: true, missing_usernames: total });
         return;
       }
