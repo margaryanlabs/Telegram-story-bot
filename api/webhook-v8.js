@@ -1,3 +1,4 @@
+import {createPairGrant} from '../lib/vetogram-private-auth.js';
 import crypto from 'node:crypto';
 import v7Handler from './webhook-v7.js';
 
@@ -111,6 +112,16 @@ export default async function handler(req, res) {
   const chatId = message?.chat?.id || update?.callback_query?.message?.chat?.id || null;
   const text = String(message?.text || '').trim();
   const ownPrivateChat=message?.chat?.type==='private'&&String(message?.from?.id)===String(chatId);
+  const pairing = text.match(/^\/start(?:@Vetotg_bot)? pwa_([A-Za-z0-9_-]{43})$/i);
+  if (token && ownPrivateChat && pairing) {
+    const code=createPairGrant(pairing[1],message.from,token);
+    if(!code)return res.status(400).json({ok:false});
+    try {
+      await tg(token,'sendMessage',{chat_id:chatId,disable_notification:true,parse_mode:'HTML',
+        text:'VETOGRAM Private · вход на 7 дней.\nСкопируй код только в окно входа, которое ты сам открыл. Никому не пересылай код.\n\n<code>'+code+'</code>'});
+      return res.status(200).json({ok:true,privatePairing:true});
+    } catch { return res.status(503).json({ok:false,error:'Pairing temporarily unavailable'}); }
+  }
   const pickerResult = ownPrivateChat && Boolean(message?.users_shared);
   const pickerCancel = ownPrivateChat && (text === '✖️ Отмена' || text === '✖️ Отмена выбора');
   const imageMessage = ownPrivateChat && isSupportedImageMessage(message);

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ru" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#060607">
+<meta name="color-scheme" content="dark light">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="robots" content="noindex,nofollow">
+<title>VETOGRAM — Private</title>
+<link rel="manifest" href="/private/manifest.webmanifest">
+<link rel="icon" href="/private/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/private/icon-192.png">
+<link rel="stylesheet" href="/private/private.css">
+<script src="/private/private.js" defer></script>
+</head>
+<body class="app-shell">
+<div id="welcome-screen" class="welcome">
+  <section class="welcome-card glass-float">
+    <img src="/private/icon.svg" class="welcome-icon" alt="">
+    <h1 class="brand-title">VETOGRAM</h1>
+    <span class="private-mark">• PRIVATE</span>
+    <p>Твои чаты. Твои истории. Твоя приватность.</p>
+    <div class="welcome-features"><span>◉<small>Чаты</small></span><span>◎<small>Stories</small></span><span>◇<small>Архив</small></span></div>
+    <div id="auth-status" class="status" role="status">Проверяю защищённый вход…</div>
+    <button id="btn-enter-app" class="primary" hidden>Подключить Telegram</button>
+    <div id="pair-form" hidden>
+      <a id="pair-link" class="primary" target="_blank" rel="noopener noreferrer">Открыть @Vetotg_bot ↗</a>
+      <p class="small">Нажми Start в боте и скопируй полученный код сюда. Он действует 5 минут.</p>
+      <form id="login-form"><input id="pair-code" autocomplete="off" spellcheck="false" placeholder="Код входа" required><button class="primary" type="submit">Войти</button></form>
+      <button id="pair-restart" class="subtle">Получить новый код</button>
+    </div>
+    <button id="install-welcome" class="subtle" hidden>Установить VETOGRAM</button>
+  </section>
+</div>
+<div id="app-root" class="app-root" hidden>
+  <aside id="sidebar" class="sidebar-panel">
+    <header class="sidebar-head">
+      <button class="brand" id="brand-menu" aria-label="VETOGRAM Private — настройки"><img src="/private/icon.svg" alt=""><span>VETOGRAM <small>Private</small></span></button>
+      <div class="actions"><button id="btn-theme-toggle" class="icon" title="Сменить тему" aria-label="Сменить тему">◐</button><button id="btn-open-story-composer-top" class="icon" title="Выложить историю" aria-label="Выложить историю">⊕</button></div>
+    </header>
+    <section class="stories-block"><div class="section-label"><span>СТОРИС</span><span id="stories-count-label">Загрузка…</span></div><div id="stories-strip" class="stories-strip"></div></section>
+    <div class="search-block">
+      <label class="search"><span>⌕</span><input id="chat-search" aria-label="Поиск чатов" placeholder="Поиск чатов и архива…" autocomplete="off"></label>
+      <div id="folder-tabs" class="tabs"><button data-folder="all" class="selected">Все</button><button data-folder="unread">Непрочитанные</button><button data-folder="deleted">◉ Удалённое</button></div>
+    </div>
+    <div id="chat-list" class="chat-list" role="region" aria-label="Чаты"><div class="loading"></div><div class="loading"></div><div class="loading"></div></div>
+    <footer class="sidebar-foot"><span>● Чтение без отметки</span><span id="total-intercepted-badge">Архив…</span></footer>
+  </aside>
+  <main id="chat-stage">
+    <div class="stage-backdrop"></div>
+    <div class="top-stack">
+      <header class="glass-float chat-head">
+        <button id="btn-mobile-back" class="icon mobile-back" aria-label="Назад">‹</button>
+        <span id="header-avatar" class="avatar">V</span>
+        <div class="chat-heading"><h2 id="header-name">VETOGRAM Private</h2><p id="header-status">Выбери чат</p></div>
+        <button id="btn-ghost-toggle" class="pill" title="Показывать архивные удаления" aria-pressed="true" disabled>◉ <span>Удалённое</span> <b id="header-deleted-count">0</b></button>
+        <button id="btn-drawer-toggle" class="icon" aria-label="Открыть архив и приватность" title="Архив и приватность">▥</button>
+      </header>
+      <div class="glass-float ghost-ribbon"><span id="ghost-ribbon-text">История переписки загружается только для твоего аккаунта.</span><button id="btn-open-vault-direct" class="subtle">Архив</button></div>
+    </div>
+    <div id="messages-container" class="messages"><div class="empty-chat"><img src="/private/icon.svg" alt=""><p>Выбери переписку</p></div></div>
+    <div class="bottom-stack">
+      <div id="thread-notice" class="thread-notice" role="status" hidden></div>
+      <div id="reply-bar" class="glass-float reply-bar" hidden><div><b>Ответ</b><span id="reply-text"></span></div><button id="btn-cancel-reply" class="icon" aria-label="Отменить ответ">×</button></div>
+      <form id="composer" class="glass-float composer">
+        <label id="attach-label" class="icon" title="Вложение">⌕<input type="file" id="chat-file-input" accept="image/*,video/*,audio/*,.pdf,.zip,.txt" hidden disabled></label>
+        <textarea id="message-input" rows="1" placeholder="Написать сообщение…" aria-label="Сообщение" maxlength="4096" disabled></textarea>
+        <button id="btn-send-voice" class="icon" type="button" aria-label="Записать голосовое" title="Голосовое" disabled>♩</button>
+        <button id="btn-send-message" class="send" type="submit" aria-label="Отправить" disabled>↑</button>
+      </form>
+    </div>
+  </main>
+  <aside id="right-drawer" class="drawer-panel" hidden>
+    <header class="drawer-head"><span>ИНСПЕКТОР</span><button id="btn-close-drawer" class="icon" aria-label="Закрыть">×</button></header>
+    <div class="drawer-tabs tabs"><button data-drawer="vault" class="selected">Удалённое</button><button data-drawer="privacy">Private</button><button data-drawer="media">Медиа</button></div>
+    <div id="drawer-content" class="drawer-content"></div>
+  </aside>
+</div>
+<dialog id="settings-dialog" class="dialog compact">
+ <header><strong>VETOGRAM Private</strong><button data-close="settings-dialog" class="icon" aria-label="Закрыть">×</button></header>
+ <div class="dialog-body settings-body">
+   <p id="account-text" class="small">Аккаунт подключён</p>
+   <button id="install-button" class="primary">Установить приложение</button>
+   <p class="small" id="install-hint">Chrome / Edge: меню → «Добавить на главный экран». Safari: Поделиться → На экран «Домой».</p>
+   <a class="setting-link" href="https://t.me/Vetotg_bot" target="_blank" rel="noopener noreferrer">Управление подключением Telegram ↗</a>
+   <button id="refresh-all" class="setting-link">Обновить данные</button>
+   <button id="logout" class="setting-link">Выйти из PWA</button>
+ </div>
+</dialog>
+<dialog id="story-composer-modal" class="dialog story-dialog">
+ <header><strong>Новая история</strong><button data-close="story-composer-modal" class="icon" aria-label="Закрыть">×</button></header>
+ <div class="story-layout">
+  <div class="story-preview-wrap">
+   <div id="story-preview" class="story-preview">
+     <img id="composer-preview-img" alt="Предпросмотр фото" hidden>
+     <video id="composer-preview-video" playsinline controls preload="metadata" hidden></video>
+     <div id="story-placeholder"><span>⊕</span><p>Добавь фото или видео</p></div><span id="composer-preview-caption"></span>
+   </div>
+   <label class="primary upload-label">Выбрать фото / видео<input id="composer-file-input" type="file" accept="image/jpeg,image/png,image/webp,video/*" hidden></label>
+  </div>
+  <div class="story-options">
+   <label>Фильтр</label>
+   <div id="composer-filter-options" class="filter-options"><button data-filter="original" class="selected"><i class="filter-sample filter-original"></i>Original</button><button data-filter="leica"><i class="filter-sample filter-leica"></i>Leica</button><button data-filter="noir"><i class="filter-sample filter-noir"></i>Noir</button><button data-filter="film"><i class="filter-sample filter-film"></i>Film</button><button data-filter="silver"><i class="filter-sample filter-silver"></i>Silver</button></div>
+   <div id="trim-controls" hidden><label>Обрезка видео <span id="trim-duration"></span></label><div class="trim-row"><label>Начало, сек<input id="trim-start" type="number" min="0" step="0.1" value="0"></label><label>Конец, сек<input id="trim-end" type="number" min="0.5" step="0.1" value="60"></label></div><button id="preview-trim" class="subtle">Просмотреть отрезок</button></div>
+   <label for="composer-caption-input">Подпись</label><textarea id="composer-caption-input" maxlength="2048" rows="2" placeholder="Добавить подпись…"></textarea>
+   <label for="composer-privacy">Кто увидит историю</label><select id="composer-privacy" required><option value="">Выбрать аудиторию</option><option value="all">Все</option><option value="contacts">Мои контакты</option><option value="close">Близкие друзья</option><option value="selected">Только выбранные</option></select>
+   <div id="audience-selected" hidden><label for="selected-people">Выбранные пользователи (@username)</label><textarea id="selected-people" rows="2" placeholder="@username"></textarea></div>
+   <div id="audience-excluded" hidden><label for="excluded-people">Кроме этих людей (@username)</label><textarea id="excluded-people" rows="2" placeholder="@username"></textarea></div>
+   <p class="small">Список VETOGRAM. Исключения из настроек Telegram не импортируются автоматически. Никого не блокируем.</p>
+   <label class="check"><input id="composer-protect-toggle" type="checkbox"> Запретить пересылку и сохранение</label>
+   <div id="story-status" class="status small" role="status"></div><progress id="story-progress" max="100" value="0" hidden></progress>
+   <button id="btn-publish-story" class="primary" disabled>Опубликовать историю</button>
+  </div>
+ </div>
+</dialog>
+<dialog id="story-viewer-modal" class="viewer">
+ <header><span id="story-viewer-author"></span><button data-close="story-viewer-modal" class="icon" aria-label="Закрыть">×</button></header>
+ <div id="story-viewer-media" class="viewer-media"></div>
+ <footer><button id="btn-story-prev" class="icon" aria-label="Предыдущая">‹</button><div id="story-viewer-caption"></div><button id="btn-story-next" class="icon" aria-label="Следующая">›</button></footer>
+</dialog>
+<dialog id="media-dialog" class="dialog media-dialog"><header><span id="media-title">Медиа</span><button data-close="media-dialog" class="icon" aria-label="Закрыть">×</button></header><div id="media-content"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<noscript>Для работы VETOGRAM требуется JavaScript.</noscript>
+</body>
+</html>

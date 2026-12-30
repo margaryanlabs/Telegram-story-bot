@@ -1,3 +1,4 @@
+import {privateRequestUser} from '../lib/vetogram-private-auth.js';
 import crypto from 'node:crypto';
 import {
   clearPrivacyArchive,
@@ -264,7 +265,7 @@ export default async function handler(req, res) {
   }
 
   const initData = String(req.headers['x-telegram-init-data'] || '');
-  const user = validateInitData(initData, token);
+  const user = privateRequestUser(req, token, validateInitData);
   if (!user) {
     res.status(401).json({ ok: false, error: 'Open VETO Telegram inside Telegram' });
     return;

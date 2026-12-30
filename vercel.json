@@ -119,6 +119,31 @@
           "value": "public, max-age=0, must-revalidate"
         }
       ]
+    },
+    {
+      "source": "/private/:path*",
+      "headers": [
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow, noarchive"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), geolocation=(), microphone=(self)"
+        }
+      ]
     }
   ],
   "builds": [
@@ -127,7 +152,9 @@
       "use": "@vercel/node",
       "config": {
         "maxDuration": 300,
-        "includeFiles": ["node_modules/@ffmpeg-installer/linux-x64/ffmpeg"]
+        "includeFiles": [
+          "node_modules/@ffmpeg-installer/linux-x64/ffmpeg"
+        ]
       }
     },
     {
@@ -139,6 +166,10 @@
     {
       "src": "^/api/([A-Za-z0-9-]+)$",
       "dest": "/api/router.js?route=$1"
+    },
+    {
+      "src": "^/private/?$",
+      "dest": "/public/private/index.html"
     },
     {
       "src": "^/$",

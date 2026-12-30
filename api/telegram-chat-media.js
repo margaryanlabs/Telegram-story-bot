@@ -1,3 +1,4 @@
+import {privateRequestUser} from '../lib/vetogram-private-auth.js';
 import { validateTelegramMiniApp } from '../lib/telegram-miniapp-auth.js';
 import { getViewerSession } from '../lib/viewer-sync-store.js';
 import { openJson } from '../lib/viewer-sync-crypto.js';
@@ -63,7 +64,7 @@ export default async function handler(req,res){
   res.setHeader('Cache-Control','private,no-store,max-age=0');
   if(req.method!=='POST')return deny(res,405,'Method not allowed');
   if(!BOT)return deny(res,503,'Telegram не подключён');
-  const owner=validateTelegramMiniApp(String(req.headers['x-telegram-init-data']||''),BOT);
+  const owner=privateRequestUser(req, BOT, validateTelegramMiniApp);
   if(!owner?.id)return deny(res,401,'Открой VETO внутри Telegram');
   let body={};
   try { body=typeof req.body==='string'?JSON.parse(req.body):req.body||{}; }
