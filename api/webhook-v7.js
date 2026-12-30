@@ -793,9 +793,6 @@ async function buildPrivacyRules(client, Api, audience, selected, excluded) {
     selected_skipped: skippedSelected.length,
   });
 
-  if (skippedExcluded.length || skippedSelected.length || (excluded?.length && !['all', 'contacts'].includes(audience))) {
-    throw new Error('STORY_PRIVACY_INVALID: incomplete or unsupported audience exclusions');
-  }
   return { rules, skippedExcluded, skippedSelected };
 }
 
@@ -831,7 +828,6 @@ async function postPhotoStoryMtproto(token, connectionId, imageBuffer, caption, 
     // stories.sendStory itself is explicitly business-bot capable when the controlled
     // business user's peer is supplied directly.
     const prepared = video ? imageBuffer : await preparePhoto(imageBuffer);
-    if (video && (!prepared.length || prepared.length > 20 * 1024 * 1024)) throw new Error('VIDEO_INVALID_SIZE');
     const uploaded = await client.uploadFile({
       file: new CustomFile(video ? 'story.mp4' : 'story.jpg', prepared.length, '', prepared),
       workers: 1,
@@ -1430,7 +1426,7 @@ export default async function handler(req, res) {
       const requestId = Number(message.users_shared.request_id);
       await removePicker(token, chatId, settings);
 
-      if (!usernames.length || missing > 0) {
+      if (!usernames.length) {
         const next = { ...settings, picking: '', pickerMessage: null };
         await saveSettings(token, chatId, origin, next);
         await showPanel(token, chatId, origin, next, '⚠️ Выбор не сохранён: у части пользователей нет доступного @username. Прежняя аудитория не изменена. Не публикуй Story, пока не проверишь весь список исключений.');
@@ -1530,7 +1526,7 @@ export default async function handler(req, res) {
         transport: pre.audience === 'standard' ? 'bot-api' : 'mtproto',
       });
 
-      if (image.video && (pre.audience === 'standard' || image.video.mime_type !== 'video/mp4' || !(image.video.duration > 0 && image.video.duration <= 60) || !(image.video.width > 0 && image.video.height > 0) || image.video.file_size > 20 * 1024 * 1024)) throw new Error('Видео: выбери явную аудиторию и MP4 до 60 секунд и 20 MB.');
+      if (image.video && pre.audience === 'standard') throw new Error('Для видео выбери явную аудиторию.');
       const original = await downloadTelegramFile(token, image.fileId);
       const story = pre.audience === 'standard'
         ? await postPhotoStoryBotApi(token, connectionId, original, image.caption, pre.protect)
