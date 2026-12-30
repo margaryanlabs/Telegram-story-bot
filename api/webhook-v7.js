@@ -806,7 +806,7 @@ function deterministicRandomId(connectionId, messageId) {
   return digest.readBigInt64BE(0);
 }
 
-async function postPhotoStoryMtproto(token, connectionId, imageBuffer, caption, audience, selected, excluded, messageId, protect = false) {
+async function postPhotoStoryMtproto(token, connectionId, imageBuffer, caption, audience, selected, excluded, messageId, protect = false, video = null) {
   if (!mtprotoConfigured()) throw new Error('Расширенная приватность не настроена');
   const apiId = Number(process.env.TELEGRAM_API_ID);
   const apiHash = String(process.env.TELEGRAM_API_HASH || '');
@@ -830,16 +830,17 @@ async function postPhotoStoryMtproto(token, connectionId, imageBuffer, caption, 
     // stories.canSendStory is not available to bot sessions and returns BOT_METHOD_INVALID.
     // stories.sendStory itself is explicitly business-bot capable when the controlled
     // business user's peer is supplied directly.
-    const prepared = await preparePhoto(imageBuffer);
+    const prepared = video ? imageBuffer : await preparePhoto(imageBuffer);
+    if (video && (!prepared.length || prepared.length > 20 * 1024 * 1024)) throw new Error('VIDEO_INVALID_SIZE');
     const uploaded = await client.uploadFile({
-      file: new CustomFile('story.jpg', prepared.length, '', prepared),
+      file: new CustomFile(video ? 'story.mp4' : 'story.jpg', prepared.length, '', prepared),
       workers: 1,
     });
     const randomId = deterministicRandomId(connectionId, messageId);
 
     const result = await client.invoke(new Api.stories.SendStory({
       peer,
-      media: new Api.InputMediaUploadedPhoto({ file: uploaded }),
+      media: video ? new Api.InputMediaUploadedDocument({ file: uploaded, mimeType: 'video/mp4', attributes: [new Api.DocumentAttributeVideo({ duration: video.duration, w: video.width, h: video.height, supportsStreaming: true })] }) : new Api.InputMediaUploadedPhoto({ file: uploaded }),
       caption: caption ? caption.slice(0, 2048) : undefined,
       privacyRules: privacy.rules,
       randomId,
@@ -904,6 +905,7 @@ function isSupportedImageDocument(message) {
 }
 
 function extractImage(message) {
+  if (message?.video?.file_id) return { fileId: message.video.file_id, caption: message.caption || '', video: message.video };
   if (message.photo?.length) {
     return {
       fileId: message.photo[message.photo.length - 1].file_id,
@@ -1528,10 +1530,11 @@ export default async function handler(req, res) {
         transport: pre.audience === 'standard' ? 'bot-api' : 'mtproto',
       });
 
+      if (image.video && (pre.audience === 'standard' || image.video.mime_type !== 'video/mp4' || !(image.video.duration > 0 && image.video.duration <= 60) || !(image.video.width > 0 && image.video.height > 0) || image.video.file_size > 20 * 1024 * 1024)) throw new Error('Видео: выбери явную аудиторию и MP4 до 60 секунд и 20 MB.');
       const original = await downloadTelegramFile(token, image.fileId);
       const story = pre.audience === 'standard'
         ? await postPhotoStoryBotApi(token, connectionId, original, image.caption, pre.protect)
-        : await postPhotoStoryMtprotoWithRetry(token, connectionId, original, image.caption, pre.audience, pre.selected, pre.excluded, message.message_id, pre.protect);
+        : await postPhotoStoryMtprotoWithRetry(token, connectionId, original, image.caption, pre.audience, pre.selected, pre.excluded, message.message_id, pre.protect, image.video || null);
 
       console.log('Vetogram publish success', {
         chat_id: chatId,
