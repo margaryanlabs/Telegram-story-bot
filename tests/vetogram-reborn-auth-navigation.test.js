@@ -74,7 +74,7 @@ test('four real destinations include AI and retain secondary routes',()=>{
   assert.match(app,/vetoNavHome'\)\?\.addEventListener/);
   assert.match(app,/ai:'ai'/);
   assert.match(app,/'story-engine':'publish'/);
-  assert.match(html,/data-vg26-destination="story-engine"/);
+  assert.match(html,/data-vg26-destination="publish"/);
   assert.match(html,/data-vg26-destination="voice"/);
 });
 

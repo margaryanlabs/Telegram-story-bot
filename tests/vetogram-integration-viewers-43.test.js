@@ -90,7 +90,7 @@ test('Story handoff, viewer and auto action paths preserve user-facing permissio
  assert.match(app,/viewerRegisteredKey = historyKey/);
  assert.match(app,/const isCurrent=\(\)=>epoch===viewerOwnerEpoch/);
  assert.match(app,/if \(action\) options\.body = JSON\.stringify/);
- assert.match(app,/if \(composerDataUrl && composerOwner !== signedOwner\)/);
+ assert.match(app,/if \(composerFile && composerOwner !== signedOwner\)/);
  assert.match(app,/window\.dispatchEvent\(new CustomEvent\('veto:screen-changed'/);
 });
 

@@ -37,10 +37,12 @@ test('Telegram safe-area updates use max not additive 56px guess',()=>{
   assert.match(device,/safeAreaChanged/);
   assert.match(noir,/height:calc\(100dvh - var\(--vetogram-top,0px\)\)/);
 });
-test('real Studio remains available as a primary Stories choice',()=>{
+test('primary Stories choice opens the direct publisher without the creative Studio',()=>{
   const html=source('public/studio.html');
   assert.match(html,/v4-story-entry/);
-  assert.match(html,/data-open-screen="story-engine"/);
+  assert.match(html,/data-open-screen="publish"/);
+  assert.doesNotMatch(html,/data-open-screen="story-engine"/);
+  assert.match(html,/id="storyFileInput"[^>]*video\/mp4/);
   assert.match(html,/data-se-mode="pro"/);
   // V5 returned to the established, recognizable split-V logo.
   assert.match(html,/class="veto-ai-mark" src="\/veto-telegram-mark\.svg/);

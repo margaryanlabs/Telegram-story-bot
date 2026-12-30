@@ -28,7 +28,7 @@ test('all six actual tool buttons remain actionable, no orphan copy or fake stat
   assert.ok(begin>0&&end>begin);
   const tools=html.slice(begin,end);
   assert.equal((tools.match(/data-open-screen="/g)||[]).length,6);
-  for(const screen of ['privacy','viewers','story-engine','ai','voice','relay'])
+  for(const screen of ['privacy','viewers','publish','ai','voice','relay'])
     assert.match(tools,new RegExp('data-open-screen="'+screen+'"'));
   assert.doesNotMatch(tools,/\b(?:Pro active|99\.9% online|Live revenue)\b/i);
 });

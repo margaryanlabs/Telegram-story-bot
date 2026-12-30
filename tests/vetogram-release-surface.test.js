@@ -62,14 +62,15 @@ test('Vercel builds exactly one server function and preserves API rewrite',()=>{
   assert.equal(config.routes.at(-1)?.dest,'/public/$1');
 });
 
-test('UI navigation aliases retain Creator separately from Story Engine',()=>{
+test('UI navigation keeps Creator separate and routes old Studio links to direct publishing',()=>{
   const html=read('public/studio.html');
   const app=read('public/app.js');
   const nav=read('public/vetogram-command-2026.js');
   assert.match(app,/creator:\s*'studio'/);
-  assert.match(app,/studio:\s*'story-engine'/);
+  assert.match(app,/studio:\s*'publish'/);
+  assert.match(app,/'story-engine':'story-engine'/);
   assert.match(html,/data-nav="ai"/);
-  assert.match(html,/data-vg26-destination="story-engine"/);
+  assert.match(html,/data-vg26-destination="publish"/);
   assert.match(html,/data-vg26-destination="creator"/);
   assert.match(nav,/studio\|creator\|story-engine/);
 });
