@@ -680,15 +680,15 @@ async function preparePhoto(buffer) {
   return out;
 }
 
-async function postPhotoStoryBotApi(token, businessConnectionId, imageBuffer, caption = '', protect = false) {
-  const prepared = await preparePhoto(imageBuffer);
+async function postPhotoStoryBotApi(token, businessConnectionId, imageBuffer, caption = '', protect = false, video = null) {
+  const prepared = video ? imageBuffer : await preparePhoto(imageBuffer);
   const form = new FormData();
   form.set('business_connection_id', businessConnectionId);
-  form.set('content', JSON.stringify({ type: 'photo', photo: 'attach://story' }));
+  form.set('content', JSON.stringify(video ? { type: 'video', video: 'attach://story' } : { type: 'photo', photo: 'attach://story' }));
   form.set('active_period', String(STORY_PERIOD_SECONDS));
   if (caption) form.set('caption', caption.slice(0, 2048));
   if (protect) form.set('protect_content', 'true');
-  form.set('story', new Blob([prepared], { type: 'image/jpeg' }), 'story.jpg');
+  form.set('story', new Blob([prepared], { type: video ? (video.mime_type || 'video/mp4') : 'image/jpeg' }), video ? 'story.mp4' : 'story.jpg');
 
   const response = await fetch(telegramUrl(token, 'postStory'), { method: 'POST', body: form });
   let data;
@@ -803,7 +803,7 @@ function deterministicRandomId(connectionId, messageId) {
   return digest.readBigInt64BE(0);
 }
 
-async function postPhotoStoryMtproto(token, connectionId, imageBuffer, caption, audience, selected, excluded, messageId, protect = false) {
+async function postPhotoStoryMtproto(token, connectionId, imageBuffer, caption, audience, selected, excluded, messageId, protect = false, video = null) {
   if (!mtprotoConfigured()) throw new Error('Расширенная приватность не настроена');
   const apiId = Number(process.env.TELEGRAM_API_ID);
   const apiHash = String(process.env.TELEGRAM_API_HASH || '');
@@ -827,16 +827,16 @@ async function postPhotoStoryMtproto(token, connectionId, imageBuffer, caption, 
     // stories.canSendStory is not available to bot sessions and returns BOT_METHOD_INVALID.
     // stories.sendStory itself is explicitly business-bot capable when the controlled
     // business user's peer is supplied directly.
-    const prepared = await preparePhoto(imageBuffer);
+    const prepared = video ? imageBuffer : await preparePhoto(imageBuffer);
     const uploaded = await client.uploadFile({
-      file: new CustomFile('story.jpg', prepared.length, '', prepared),
+      file: new CustomFile(video ? 'story.mp4' : 'story.jpg', prepared.length, '', prepared),
       workers: 1,
     });
     const randomId = deterministicRandomId(connectionId, messageId);
 
     const result = await client.invoke(new Api.stories.SendStory({
       peer,
-      media: new Api.InputMediaUploadedPhoto({ file: uploaded }),
+      media: video ? new Api.InputMediaUploadedDocument({ file: uploaded, mimeType: 'video/mp4', attributes: [new Api.DocumentAttributeVideo({ duration: video.duration, w: video.width, h: video.height, supportsStreaming: true })] }) : new Api.InputMediaUploadedPhoto({ file: uploaded }),
       caption: caption ? caption.slice(0, 2048) : undefined,
       privacyRules: privacy.rules,
       randomId,
@@ -901,6 +901,7 @@ function isSupportedImageDocument(message) {
 }
 
 function extractImage(message) {
+  if (message?.video?.file_id) return { fileId: message.video.file_id, caption: message.caption || '', video: message.video };
   if (message.photo?.length) {
     return {
       fileId: message.photo[message.photo.length - 1].file_id,
@@ -1428,7 +1429,7 @@ export default async function handler(req, res) {
       if (!usernames.length) {
         const next = { ...settings, picking: '', pickerMessage: null };
         await saveSettings(token, chatId, origin, next);
-        await showPanel(token, chatId, origin, next, '⚠️ У выбранных людей нет доступных @username. Telegram не даёт боту достаточно данных для автоматической Story-приватности. Пришли их @username одним сообщением.');
+        await showPanel(token, chatId, origin, next, '⚠️ Выбор не сохранён: у части пользователей нет доступного @username. Прежняя аудитория не изменена. Не публикуй Story, пока не проверишь весь список исключений.');
         res.status(200).json({ ok: true, missing_usernames: total });
         return;
       }
@@ -1527,8 +1528,8 @@ export default async function handler(req, res) {
 
       const original = await downloadTelegramFile(token, image.fileId);
       const story = pre.audience === 'standard'
-        ? await postPhotoStoryBotApi(token, connectionId, original, image.caption, pre.protect)
-        : await postPhotoStoryMtprotoWithRetry(token, connectionId, original, image.caption, pre.audience, pre.selected, pre.excluded, message.message_id, pre.protect);
+        ? await postPhotoStoryBotApi(token, connectionId, original, image.caption, pre.protect, image.video || null)
+        : await postPhotoStoryMtprotoWithRetry(token, connectionId, original, image.caption, pre.audience, pre.selected, pre.excluded, message.message_id, pre.protect, image.video || null);
 
       console.log('Vetogram publish success', {
         chat_id: chatId,
