@@ -33,7 +33,7 @@ export default async function handler(req,res){
   res.setHeader('X-Content-Type-Options','nosniff');
   if(req.method!=='POST')return reply(res,405,{error:'POST required'});
   if(!BOT)return reply(res,503,{error:'Telegram не настроен'});
-  const owner=privateRequestUser(req, BOT, validateTelegramMiniApp);
+  const owner=validateTelegramMiniApp(String(req.headers['x-telegram-init-data']||''),BOT) || (!req.headers['x-telegram-init-data'] ? privateRequestUser(req,BOT) : null);
   if(!owner?.id)return reply(res,401,{error:'Открой VETO внутри своего Telegram'});
   let body={};
   try{body=typeof req.body==='string'?JSON.parse(req.body):req.body||{};}
