@@ -793,6 +793,9 @@ async function buildPrivacyRules(client, Api, audience, selected, excluded) {
     selected_skipped: skippedSelected.length,
   });
 
+  if (skippedExcluded.length || skippedSelected.length || (excluded?.length && !['all', 'contacts'].includes(audience))) {
+    throw new Error('STORY_PRIVACY_INVALID: incomplete or unsupported audience exclusions');
+  }
   return { rules, skippedExcluded, skippedSelected };
 }
 
