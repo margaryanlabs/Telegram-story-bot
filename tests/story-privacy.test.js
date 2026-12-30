@@ -92,3 +92,13 @@ test('privacy verification accepts only the requested audience', () => {
   assert.equal(storyMatchesAudience({ closeFriends: true }, 'close'), true);
   assert.equal(storyMatchesAudience({ selectedContacts: true }, 'selected'), true);
 });
+
+ test('Unresolved excluded or selected users block publication', async () => {
+  const Api = fakeApi();
+  const client = { async invoke(request) {
+    if (request.username === 'missing') throw new Error('USERNAME_NOT_OCCUPIED');
+    return { users: [{ id: 101n, accessHash: 202n }] };
+  } };
+  await assert.rejects(buildPrivacyRules(client, Api, 'contacts', [], ['missing']), /STORY_PRIVACY_INVALID/);
+  await assert.rejects(buildPrivacyRules(client, Api, 'selected', ['alice', 'missing'], []), /STORY_PRIVACY_INVALID/);
+});
