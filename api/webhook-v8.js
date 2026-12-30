@@ -108,25 +108,6 @@ export default async function handler(req, res) {
     ? await getStoredState(token, chatId)
     : {};
 
-  let progressMessage = null;
-  if (imageMessage && chatId) {
-    progressMessage = await tg(token, 'sendMessage', {
-      chat_id: chatId,
-      text: '⏳ Публикую Story…',
-      disable_notification: true,
-    });
-  }
-
-  // Capture the v7 JSON result without changing the HTTP response Telegram receives.
-  let resultPayload = null;
-  const originalJson = typeof res.json === 'function' ? res.json.bind(res) : null;
-  if (originalJson) {
-    res.json = (payload) => {
-      resultPayload = payload;
-      return originalJson(payload);
-    };
-  }
-
   await v7Handler(req, res);
 
   // Native picker is useful, but its helper messages should disappear after the choice.
@@ -135,23 +116,4 @@ export default async function handler(req, res) {
     await deleteMessage(token, chatId, message?.message_id);
   }
 
-  // The main panel can sit far above the newly sent photo. Keep immediate feedback near the photo.
-  if (imageMessage && chatId && progressMessage?.message_id) {
-    const after = await getStoredState(token, chatId);
-    const success = Boolean(resultPayload?.ok && resultPayload?.story_id);
-
-    if (success) {
-      const parts = [
-        '✅ Story опубликована',
-        `👁 ${audienceLabel(after)}`,
-      ];
-      if (after.excludedCount) parts.push(`🚫 Исключений: ${after.excludedCount}`);
-      if (after.protect) parts.push('🛡 Защита включена');
-      await editMessage(token, chatId, progressMessage.message_id, parts.join('\n'));
-    } else if (resultPayload?.duplicate) {
-      await editMessage(token, chatId, progressMessage.message_id, '✅ Эта Story уже обработана — дубликат не создаю.');
-    } else {
-      await editMessage(token, chatId, progressMessage.message_id, '❌ Story не опубликована. Причина показана в VETO Telegram.');
-    }
-  }
 }
