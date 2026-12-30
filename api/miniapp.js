@@ -1,6 +1,7 @@
 import {businessConnectionReadiness} from '../lib/vetogram-business-readiness.js';
 import crypto from 'node:crypto';
 import { publishPhotoStory, publishPhotoStoryUserSession, deleteStoryUserSession, friendlyPublishError, STORY_PERIOD_SECONDS } from '../lib/story-app-publisher.js';
+import {beginStoryVideoUpload,storeStoryVideoChunk,cancelStoryVideoUpload,readStoryVideoUpload} from '../lib/story-video-upload.js';
 import {validateStoryPortalLink} from '../lib/story-portal-media-area.js';
 import {
   getBusinessConnectionState,
@@ -574,7 +575,15 @@ export default async function handler(req, res) {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
     const action = String(body.action || '');
 
-    if (action === 'set_selected') {
+    if (action === 'begin_story_video') {
+      if (!settings.userSessionConnected && !settings.canStories) return res.status(409).json({ok:false,error:'Подключи аккаунт Telegram для Stories'});
+      const upload=await beginStoryVideoUpload(chatId,Number(body.size),token);
+      return res.status(200).json({ok:true,...upload});
+    } else if (action === 'story_video_chunk') {
+      await storeStoryVideoChunk(chatId,token,body);return res.status(200).json({ok:true});
+    } else if (action === 'cancel_story_video') {
+      await cancelStoryVideoUpload(chatId,token,body.uploadTicket);return res.status(200).json({ok:true});
+    } else if (action === 'set_selected') {
       const selected = parseUsernames(body.usernames);
       settings = {
         ...settings,
@@ -623,6 +632,10 @@ export default async function handler(req, res) {
         res.status(409).json({ ok: false, error: 'Подключи Telegram по QR/номеру или включи управление Stories через Telegram Business' });
         return;
       }
+      if(settings.audience==='standard'&&!body.portalLink)return res.status(409).json({ok:false,error:'Выбери явную аудиторию. Настройки Telegram автоматически не импортируются.'});
+      if (settings.picking) return res.status(409).json({ok:false,error:'Заверши выбор аудитории в боте.'});
+      if(body.confirmedAudience && (body.confirmedAudience!==settings.audience || JSON.stringify(body.confirmedSelected||[])!==JSON.stringify(settings.selected||[]) || JSON.stringify(body.confirmedExcluded||[])!==JSON.stringify(settings.excluded||[])))
+        return res.status(409).json({ok:false,error:'Аудитория изменилась. Проверь её перед публикацией.'});
       if (settings.processing) {
         res.status(409).json({ ok: false, error: 'Предыдущая Story ещё обрабатывается' });
         return;
@@ -636,17 +649,17 @@ export default async function handler(req, res) {
         return;
       }
 
-      const encoded = String(body.imageBase64 || '');
-      const match = encoded.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/i);
-      if (!match) {
-        res.status(400).json({ ok: false, error: 'Выбери JPG, PNG или WEBP' });
-        return;
-      }
-
-      const imageBuffer = Buffer.from(match[2], 'base64');
-      if (!imageBuffer.length || imageBuffer.length > 2.4 * 1024 * 1024) {
-        res.status(413).json({ ok: false, error: 'Фото слишком большое после подготовки. Выбери другое изображение.' });
-        return;
+      const mediaType=body.mediaType==='video'?'video':'photo';
+      let imageBuffer;
+      if(mediaType==='video'){
+        if(!body.uploadTicket) return res.status(400).json({ok:false,error:'Выбери видео заново.'});
+        if(body.portalLink) return res.status(400).json({ok:false,error:'Portal не поддерживается для видео'});
+      }else{
+        const encoded = String(body.imageBase64 || '');
+        const match = encoded.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/i);
+        if (!match) return res.status(400).json({ok:false,error:'Выбери JPG, PNG, WEBP или видео'});
+        imageBuffer=Buffer.from(match[2],'base64');
+        if(!imageBuffer.length || imageBuffer.length>2.4*1024*1024) return res.status(413).json({ok:false,error:'Фото слишком большое после подготовки.'});
       }
 
       const caption = String(body.caption || '').slice(0, 2048);
@@ -685,11 +698,15 @@ export default async function handler(req, res) {
 
       try {
         let story;
-        if (canPublishBusiness) {
+        if(mediaType==='video') imageBuffer=await readStoryVideoUpload(chatId,token,body.uploadTicket);
+        // Prefer the verified owner session for explicit audiences, especially
+        // contact IDs without usernames. Bot API defaults are not native UI privacy.
+        if (canPublishBusiness && (pre.audience==='standard'||!canPublishUserSession)) {
           story = await publishPhotoStory({
             token,
             businessConnectionId: pre.bc,
             imageBuffer,
+            mediaType,
             caption,
             audience: pre.audience,
             selected: pre.selected,
@@ -704,6 +721,7 @@ export default async function handler(req, res) {
             session: decrypted.session,
             ownerId: String(chatId),
             imageBuffer,
+            mediaType,
             caption,
             audience: pre.audience,
             selected: pre.selected,
@@ -901,3 +919,4 @@ export default async function handler(req, res) {
     });
   }
 }
+

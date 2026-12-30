@@ -61,7 +61,7 @@ async function getStoredState(token, chatId) {
 }
 
 function isSupportedImageMessage(message) {
-  if (message?.photo?.length) return true;
+  if (message?.photo?.length || message?.video?.file_id || (message?.document?.file_id && /^video\//i.test(message.document.mime_type||''))) return true;
   const mime = String(message?.document?.mime_type || '').toLowerCase();
   return Boolean(message?.document?.file_id && ['image/jpeg', 'image/png', 'image/webp'].includes(mime));
 }
@@ -110,9 +110,10 @@ export default async function handler(req, res) {
   const message = req.method === 'POST' ? update?.message : null;
   const chatId = message?.chat?.id || update?.callback_query?.message?.chat?.id || null;
   const text = String(message?.text || '').trim();
-  const pickerResult = Boolean(message?.users_shared);
-  const pickerCancel = text === '✖️ Отмена' || text === '✖️ Отмена выбора';
-  const imageMessage = isSupportedImageMessage(message);
+  const ownPrivateChat=message?.chat?.type==='private'&&String(message?.from?.id)===String(chatId);
+  const pickerResult = ownPrivateChat && Boolean(message?.users_shared);
+  const pickerCancel = ownPrivateChat && (text === '✖️ Отмена' || text === '✖️ Отмена выбора');
+  const imageMessage = ownPrivateChat && isSupportedImageMessage(message);
 
   // Capture picker prompt before v7 clears its state, so cleanup remains reliable.
   const before = (pickerResult || pickerCancel || imageMessage) && chatId

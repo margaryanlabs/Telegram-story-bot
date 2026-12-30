@@ -139,5 +139,5 @@ test('Creator palette opens the sticker editor, without taking over the Story En
   assert.deepEqual(f.calls,['creator']);
   assert.equal(f.el.vg26CommandDialog.open,false);
   assert.match(html,/data-nav="ai"/);
-  assert.match(html,/data-vg26-destination="story-engine"/);
+  assert.match(html,/data-vg26-destination="publish"/);
 });

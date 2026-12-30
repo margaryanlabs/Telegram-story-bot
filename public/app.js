@@ -92,7 +92,7 @@
     voice:'voice',
     voicestudio:'voice',
     relay: 'relay',
-    studio: 'story-engine',
+    studio: 'publish',
     'story-engine':'story-engine',
     storyengine:'story-engine',
     creator: 'studio',
@@ -194,7 +194,7 @@
 
   function audienceLabel(mode) {
     return ({
-      standard:'Стандарт',
+      standard:'Выбери аудиторию',
       all:'Все',
       contacts:'Контакты',
       close:'Близкие',
@@ -361,6 +361,10 @@
       } catch {}
     }
 
+    $('mediaPreviewVideo')?.pause?.();
+    $('mediaPreviewVideo')?.removeAttribute?.('src');
+    if($('mediaPreviewVideo'))$('mediaPreviewVideo').hidden=true;
+    $('mediaPreviewImage').hidden=false;
     $('mediaPreview').hidden = true;
     $('pickStoryMedia').hidden = false;
     renderPublish();
@@ -431,6 +435,9 @@
     if(composerPreviewUrl)URL.revokeObjectURL(composerPreviewUrl);
     composerPreviewUrl='';
     $('mediaPreviewImage').removeAttribute('src');
+    $('mediaPreviewVideo')?.pause?.();
+    $('mediaPreviewVideo')?.removeAttribute?.('src');
+    if($('mediaPreviewVideo'))$('mediaPreviewVideo').hidden=true;
     $('mediaPreview').hidden=true;
     $('pickStoryMedia').hidden=false;
     const isCurrent = () => generation === composerGeneration &&
@@ -443,19 +450,23 @@
     renderPublish();
 
     try {
-      const prepared = await compressStoryImage(file);
+      const isVideo=/^video\//i.test(file.type)||/\.(mp4|mov|webm|m4v)$/i.test(file.name);
+      const prepared = isVideo?null:await compressStoryImage(file);
       if (!isCurrent()) return false;
       composerFile = file;
       composerOwner = signedOwner;
       syncComposerPortal();
-      composerDataUrl = prepared.dataUrl;
+      composerDataUrl = prepared ? prepared.dataUrl : '';
       composerNonce = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
       if (composerPreviewUrl) URL.revokeObjectURL(composerPreviewUrl);
       composerPreviewUrl = URL.createObjectURL(file);
 
-      $('mediaPreviewImage').src = composerPreviewUrl;
-      $('mediaFileName').textContent = file.name || 'Фото';
-      $('mediaFileMeta').textContent = `${formatBytes(file.size)} → ${formatBytes(prepared.blob.size)}`;
+      $('mediaPreviewImage').hidden=isVideo;
+      const video=$('mediaPreviewVideo');
+      if(video){video.hidden=!isVideo;if(isVideo)video.src=composerPreviewUrl;}
+      if(!isVideo)$('mediaPreviewImage').src=composerPreviewUrl;
+      $('mediaFileName').textContent=file.name||(isVideo?'Видео':'Фото');
+      $('mediaFileMeta').textContent=isVideo?formatBytes(file.size)+' · оригинал · звук сохранён':`${formatBytes(file.size)} → ${formatBytes(prepared.blob.size)}`;
       $('mediaPreview').hidden = false;
       $('pickStoryMedia').hidden = true;
       notify('success');
@@ -545,12 +556,12 @@
       }
     }
     if (!isPublishOwner())return;
-    if (composerDataUrl && composerOwner !== signedOwner) {
+    if (composerFile && composerOwner !== signedOwner) {
       resetComposer();
       showToast('Telegram-аккаунт изменился. Выбери фото заново.');
       return;
     }
-    if (!composerDataUrl) {
+    if (!composerFile) {
       $('storyFileInput').click();
       return;
     }
@@ -571,6 +582,9 @@
       'Прикрепить публичную ссылку Portal к истории? Её содержимое увидят все, у кого есть ссылка. Это действие не отменяется удалением черновика.'
     ))return;
 
+    if(state.audience==='standard'&&!attachPortal){
+      showToast('Выбери аудиторию: Контакты, Выбранные, Близкие или Все.');$('audienceBlock')?.scrollIntoView?.({behavior:'smooth',block:'center'});return;
+    }
     if (state.audience === 'selected' && !state.selected?.length) {
       showToast('Добавь людей для режима «Выбранные»');
       $('selectedRow').click();
@@ -588,10 +602,29 @@
     renderPublish();
     haptic('medium');
 
+    let uploadTicket=null,publishStarted=false;
+    const videoFile=composerFile && (/^video\//i.test(composerFile.type)||/\.(mp4|mov|webm|m4v)$/i.test(composerFile.name));
+    const caption=$('storyCaption').value||'',confirmedAudience=state.audience,confirmedSelected=[...(state.selected||[])],confirmedExcluded=[...(state.excluded||[])];
+    const publishFile=composerFile;
     try {
+      if(videoFile){
+        const upload=await api('begin_story_video',{size:publishFile.size});
+        uploadTicket=upload.uploadTicket;
+        for(let start=0,index=0;start<publishFile.size;start+=upload.chunkSize,index++){
+          if(!isPublishOwner()||publishingGeneration!==composerGeneration)throw Error('Загрузка отменена');
+          const chunk=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(Error('Не удалось прочитать видео'));reader.readAsDataURL(publishFile.slice(start,start+upload.chunkSize));});
+          await api('story_video_chunk',{uploadTicket,index,chunk});
+          if(!isPublishOwner()||publishingGeneration!==composerGeneration)throw Error('Загрузка отменена');
+          $('composerState').textContent='Загрузка видео '+Math.min(100,Math.round(100*(start+upload.chunkSize)/publishFile.size))+'%';
+        }
+      }
+      if(!isPublishOwner()||publishingGeneration!==composerGeneration)throw Error('Загрузка отменена');
+      publishStarted=true;
       const result = await api('publish_story', {
-        imageBase64: composerDataUrl,
-        caption: $('storyCaption').value || '',
+        ...(videoFile?{mediaType:'video',uploadTicket}:{imageBase64:composerDataUrl}),
+        confirmedAudience,confirmedSelected,confirmedExcluded,
+
+        caption,
         nonce: composerNonce || (window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`),
         ...(attachPortal?{portalLink:composerPortalHandoff.url}:{}),
       });
@@ -650,6 +683,8 @@
       showToast(error.message);
       throw error;
     } finally {
+      if(uploadTicket && !publishStarted && isPublishOwner())api('cancel_story_video',{uploadTicket}).catch(()=>{});
+
       if(isPublishOwner()){
         composerBusy = false;
         state.processing = false;
@@ -812,7 +847,7 @@
         // A Telegram Story POST is not guaranteed idempotent on Bot API.
         // Retrying automatically after a lost response can publish it twice.
         retry: !action || action === 'check',
-        timeoutMs: action === 'publish_story' ? 45000 : 15000,
+        timeoutMs: action === 'publish_story' ? 290000 : action==='story_video_chunk'?60000:15000,
       }));
     } catch (error) {
       if (!isCurrent())
@@ -1160,7 +1195,7 @@
       $('checkButton').textContent = 'Проверить';
       $('metricAccount').textContent = 'Готово';
       $('heroTitle').innerHTML = 'Истории.<br><span>Твой момент.</span>';
-      $('heroText').textContent = 'Фото, аудитория, защита, публикация и аналитика — всё прямо внутри Vetogram.';
+      $('heroText').textContent = 'Фото, видео, аудитория и публикация — всё прямо внутри Vetogram.';
     } else if (permission) {
       $('heroStatusPill').querySelector('span').textContent = 'Нужно разрешение';
       $('connectionIcon').className = 'connection-icon warn';
@@ -1195,6 +1230,7 @@
     $('heroStoryId').textContent = latest ? `Story #${latest.id}` : 'Story —';
 
     $$('.audience-card').forEach(button => {
+      if(button.dataset.audience==='standard')button.style.display=composerPortalHandoff?'':'none';
       button.classList.toggle('active', button.dataset.audience === state.audience);
     });
 
@@ -1204,7 +1240,7 @@
       ? `${state.selected.length} выбрано · редактировать в приложении`
       : 'Добавить @usernames · до 100';
     $('excludedMeta').textContent = state.excluded?.length
-      ? `${state.excluded.length} исключено · редактировать в приложении`
+      ? `${state.excluded.length} исключено · редактировать`
       : 'Добавить @usernames · для «Все» и «Контакты»';
 
     $('protectSwitch').checked = Boolean(state.protect);
@@ -1219,7 +1255,7 @@
     if (composerBusy || state.processing) {
       composerState.textContent = state.processing ? 'Публикую…' : 'Подготавливаю…';
       composerState.className = 'composer-state busy';
-    } else if (composerDataUrl) {
+    } else if (composerFile) {
       composerState.textContent = composerFromStudio ? 'Кадр · 9:16' : 'Готово';
       composerState.className = 'composer-state ready';
     } else {
@@ -1232,7 +1268,7 @@
       $('lastStoryMeta').textContent = `${formatDate(latest.ts)}${latest.protect ? ' · защита включена' : ''}`;
     } else {
       $('lastStoryTitle').textContent = 'Пока нет публикаций';
-      $('lastStoryMeta').textContent = 'Выбери фото выше и опубликуй Story';
+      $('lastStoryMeta').textContent = 'Выбери фото или видео и опубликуй Story';
     }
 
     $('deleteStory').disabled = !state.lastStory || !state.ready;
@@ -1246,10 +1282,10 @@
       mainLabel.textContent = 'Проверить подключение';
     } else if (composerBusy || state.processing) {
       mainIcon.textContent = '…';
-      mainLabel.textContent = state.processing ? 'Публикую Story…' : 'Подготавливаю фото…';
-    } else if (!composerDataUrl) {
+      mainLabel.textContent = state.processing ? 'Публикую Story…' : 'Подготавливаю файл…';
+    } else if (!composerFile) {
       mainIcon.textContent = '＋';
-      mainLabel.textContent = 'Выбрать фото';
+      mainLabel.textContent = 'Выбрать фото или видео';
     } else {
       mainIcon.textContent = '↑';
       mainLabel.textContent = 'Опубликовать Story';

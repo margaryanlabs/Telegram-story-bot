@@ -24,7 +24,7 @@ const labels={
   yourChatsControl:["Твои чаты. Твой контроль.","Your chats. Your control.","Քո զրույցները։ Քո վերահսկողությունը։"],
   whatVetogramDoes:["Что умеет Vetogram","What Vetogram can do","Ինչ կարող է Vetogram-ը"],
   nextSteps:["Что сделать сейчас","What to do next","Ինչ անել հիմա"],
-  photoCaption:["Фото и подпись","Photo and caption","Լուսանկար և նկարագրություն"],
+  photoCaption:["Фото или видео и подпись","Photo or video and caption","Լուսանկար կամ տեսանյութ և նկարագրություն"],
   storyAudience:["Кто увидит историю","Who can see this Story","Ով կտեսնի պատմությունը"],
   preciseControl:["Точный контроль","Precise control","Ճշգրիտ կառավարում"],
   readyThreeSteps:["Всё готово за 3 шага","Ready in three steps","Պատրաստ է երեք քայլով"],

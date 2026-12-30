@@ -10,7 +10,7 @@ test('all six existing premium tools remain available on mobile',()=>{
   const end=source.indexOf('</div>',start);
   assert.ok(start>0&&end>start);
   const entries=source.slice(start,end);
-  for(const id of ['privacy','viewers','story-engine','ai','voice','relay']){
+  for(const id of ['privacy','viewers','publish','ai','voice','relay']){
     assert.match(entries,new RegExp('data-open-screen="'+id+'"'));
   }
   assert.match(source,/vgx-tools-heading/);
