@@ -680,15 +680,15 @@ async function preparePhoto(buffer) {
   return out;
 }
 
-async function postPhotoStoryBotApi(token, businessConnectionId, imageBuffer, caption = '', protect = false) {
-  const prepared = await preparePhoto(imageBuffer);
+async function postPhotoStoryBotApi(token, businessConnectionId, imageBuffer, caption = '', protect = false, video = null) {
+  const prepared = video ? imageBuffer : await preparePhoto(imageBuffer);
   const form = new FormData();
   form.set('business_connection_id', businessConnectionId);
-  form.set('content', JSON.stringify({ type: 'photo', photo: 'attach://story' }));
+  form.set('content', JSON.stringify(video ? { type: 'video', video: 'attach://story' } : { type: 'photo', photo: 'attach://story' }));
   form.set('active_period', String(STORY_PERIOD_SECONDS));
   if (caption) form.set('caption', caption.slice(0, 2048));
   if (protect) form.set('protect_content', 'true');
-  form.set('story', new Blob([prepared], { type: 'image/jpeg' }), 'story.jpg');
+  form.set('story', new Blob([prepared], { type: video ? (video.mime_type || 'video/mp4') : 'image/jpeg' }), video ? 'story.mp4' : 'story.jpg');
 
   const response = await fetch(telegramUrl(token, 'postStory'), { method: 'POST', body: form });
   let data;
@@ -1526,10 +1526,9 @@ export default async function handler(req, res) {
         transport: pre.audience === 'standard' ? 'bot-api' : 'mtproto',
       });
 
-      if (image.video && pre.audience === 'standard') throw new Error('Для видео выбери явную аудиторию.');
       const original = await downloadTelegramFile(token, image.fileId);
       const story = pre.audience === 'standard'
-        ? await postPhotoStoryBotApi(token, connectionId, original, image.caption, pre.protect)
+        ? await postPhotoStoryBotApi(token, connectionId, original, image.caption, pre.protect, image.video || null)
         : await postPhotoStoryMtprotoWithRetry(token, connectionId, original, image.caption, pre.audience, pre.selected, pre.excluded, message.message_id, pre.protect, image.video || null);
 
       console.log('Vetogram publish success', {
