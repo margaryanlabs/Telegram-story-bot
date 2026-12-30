@@ -8,26 +8,26 @@
   <title>VETOGRAM — чаты, истории и приватность</title>
   <meta name="description" content="VETOGRAM — личные чаты Telegram, истории, AI, голосовая студия и понятный контроль приватности." />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/app.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/chat-themes.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/chat-media.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/studio-module.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/relay-module.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/veto-global-ui.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/telegram-stories.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/veto-device-polish.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/veto-messenger-rebirth.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/veto-launch-polish.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/vetogram-header.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/story-engine.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/vetogram-ai.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/vetogram-2026.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/vetogram-mission-2026.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/vetogram-experience-2026.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/vetogram-finish-2026.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/vetogram-noir.css?v=20261027-v52-mobile-consent" />
-  <link rel="stylesheet" href="/vetogram-brand-reveal.css?v=20261027-v52-mobile-consent" />
-    <link rel="stylesheet" href="/vetogram-mobile-clarity.css?v=20261027-v52-mobile-consent" />
+  <link rel="stylesheet" href="/app.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/chat-themes.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/chat-media.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/studio-module.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/relay-module.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/veto-global-ui.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/telegram-stories.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/veto-device-polish.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/veto-messenger-rebirth.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/veto-launch-polish.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/vetogram-header.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/story-engine.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/vetogram-ai.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/vetogram-2026.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/vetogram-mission-2026.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/vetogram-experience-2026.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/vetogram-finish-2026.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/vetogram-noir.css?v=20261231-story-video-v1" />
+  <link rel="stylesheet" href="/vetogram-brand-reveal.css?v=20261231-story-video-v1" />
+    <link rel="stylesheet" href="/vetogram-mobile-clarity.css?v=20261231-story-video-v1" />
 </head>
 <body>
   <div class="veto-stage-fx" aria-hidden="true">
@@ -754,7 +754,7 @@
         <button type="button" data-open-screen="publish">Создать <span aria-hidden="true">＋</span></button>
       </nav>
       <section id="v5StoriesWatch" aria-label="Доступные истории Telegram"></section>
-      <p class="v5-stories-publisher-label">Публикация фото</p>
+      <p class="v5-stories-publisher-label">Публикация фото и видео</p>
       <section class="hero-card">
         <div class="hero-glow"></div>
         <div class="hero-topline">
@@ -763,7 +763,7 @@
         </div>
         <div class="hero-copy">
           <h1 id="heroTitle">Поделись моментом</h1>
-          <p id="heroText">Выбери фото, настрой аудиторию и опубликуй историю — всё прямо здесь, без перехода в чат.</p>
+          <p id="heroText">Выбери фото или видео, настрой аудиторию и опубликуй историю — всё прямо здесь, без перехода в чат.</p>
         </div>
         <div class="hero-stats">
           <div>
@@ -798,27 +798,28 @@
         <div class="composer-head">
           <div>
             <span class="kicker">Новая история</span>
-            <h2 data-ui-text="photoCaption">Фото и подпись</h2>
+            <h2 >Фото или видео и подпись</h2>
           </div>
           <span class="composer-state" id="composerState">Не выбрано</span>
         </div>
 
-        <input id="storyFileInput" type="file" accept="image/jpeg,image/png,image/webp" hidden />
+        <input id="storyFileInput" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,video/*" hidden />
 
         <button class="media-picker" id="pickStoryMedia" type="button">
           <span class="media-picker-icon">＋</span>
-          <strong>Выбрать фото</strong>
-          <small>JPG · PNG · WEBP</small>
+          <strong>Выбрать фото или видео</strong>
+          <small>Фото · Видео до 60 секунд</small>
         </button>
 
         <div class="media-preview" id="mediaPreview" hidden>
           <img id="mediaPreviewImage" alt="Предпросмотр Story" />
+          <video id="mediaPreviewVideo" playsinline controls preload="metadata" hidden style="width:100%;height:100%;max-height:420px;object-fit:contain;position:relative;z-index:3"></video>
           <div class="media-preview-gradient"></div>
           <div class="media-preview-meta">
             <strong id="mediaFileName">Фото</strong>
             <span id="mediaFileMeta">—</span>
           </div>
-          <button class="media-remove" id="removeStoryMedia" type="button" aria-label="Удалить выбранное фото">×</button>
+          <button class="media-remove" id="removeStoryMedia" type="button" aria-label="Удалить выбранный файл">×</button>
         </div>
         <div class="v4-publish-from-studio" id="storySourceStatus" hidden role="status">
           <span aria-hidden="true">✓</span>
@@ -852,11 +853,12 @@
           <span class="tiny-note">сохраняется</span>
         </div>
 
+        <p style="color:var(--muted,#a9abb5);font-size:13px;line-height:1.45;margin:0 0 12px">Выбери аудиторию здесь — она сохранится и для бота. Списки из редактора Telegram автоматически не импортируются. Уведомления зрителей регулирует Telegram.</p>
         <div class="audience-grid">
-          <button class="audience-card" data-audience="standard" type="button">
+          <button class="audience-card" data-audience="standard" type="button" style="display:none">
             <span class="audience-icon">⚡</span>
             <span class="audience-name">Стандарт</span>
-            <span class="audience-desc">Как в Telegram</span>
+            <span class="audience-desc">Без импорта приватности Telegram</span>
             <span class="choice-dot">✓</span>
           </button>
           <button class="audience-card" data-audience="all" type="button">
@@ -933,7 +935,7 @@
         <div>
           <span class="kicker">Последняя история</span>
           <strong id="lastStoryTitle">Пока нет публикаций</strong>
-          <small id="lastStoryMeta">Выбери фото выше и опубликуй историю</small>
+          <small id="lastStoryMeta">Выбери фото или видео и опубликуй историю</small>
         </div>
         <button class="ghost-danger" id="deleteStory" type="button">Удалить</button>
       </section>
@@ -2262,7 +2264,7 @@
   <div class="action-dock" id="actionDock">
     <button class="primary-button" id="mainButton" type="button">
       <span>＋</span>
-      <b>Выбрать фото</b>
+      <b>Выбрать фото или видео</b>
     </button>
   </div>
 
@@ -2274,32 +2276,32 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="/veto-device-polish.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/vetogram-country-picker.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/vetogram-brand-reveal.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/app.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/relay-module.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/privacy.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/chat-theme.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/vetogram-inbox-pulse-core.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/telegram-chats.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/telegram-stories.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/voice-studio.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/studio-module.js?v=20261027-v52-mobile-consent"></script>
-  <script type="module" src="/story-engine.js?v=20261027-v52-mobile-consent"></script>
-  <script type="module" src="/vetogram-ai.js?v=20261027-v52-mobile-consent"></script>
-  <script type="module" src="/vetogram-creative-presets.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/brand-pack.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/veto-launch-polish.js?v=20261027-v52-mobile-consent" defer></script>
-  <script src="/vetogram-header.js?v=20261027-v52-mobile-consent" defer></script>
-  <script src="/vetogram-command-2026.js?v=20261027-v52-mobile-consent" defer></script>
-  <script src="/vetogram-resume-2026.js?v=20261027-v52-mobile-consent" defer></script>
-  <script type="module" src="/vetogram-workflows-2026.js?v=20261027-v52-mobile-consent"></script>
-  <script type="module" src="/vetogram-mission-2026.js?v=20261027-v52-mobile-consent"></script>
-  <script src="/vetogram-noir.js?v=20261027-v52-mobile-consent" defer></script>
-  <script src="/vetogram-experience-v4.js?v=20261027-v52-mobile-consent" defer></script>
-  <script src="/vetogram-chat-experience-v4.js?v=20261027-v52-mobile-consent" defer></script>
-  <script src="/vetogram-reborn-ai.js?v=20261027-v52-mobile-consent" defer></script>
-  <script type="module" src="/vetogram-locale.js?v=20261027-v52-mobile-consent"></script>
+  <script src="/veto-device-polish.js?v=20261231-story-video-v1"></script>
+  <script src="/vetogram-country-picker.js?v=20261231-story-video-v1"></script>
+  <script src="/vetogram-brand-reveal.js?v=20261231-story-video-v1"></script>
+  <script src="/app.js?v=20261231-story-video-v1"></script>
+  <script src="/relay-module.js?v=20261231-story-video-v1"></script>
+  <script src="/privacy.js?v=20261231-story-video-v1"></script>
+  <script src="/chat-theme.js?v=20261231-story-video-v1"></script>
+  <script src="/vetogram-inbox-pulse-core.js?v=20261231-story-video-v1"></script>
+  <script src="/telegram-chats.js?v=20261231-story-video-v1"></script>
+  <script src="/telegram-stories.js?v=20261231-story-video-v1"></script>
+  <script src="/voice-studio.js?v=20261231-story-video-v1"></script>
+  <script src="/studio-module.js?v=20261231-story-video-v1"></script>
+  <script type="module" src="/story-engine.js?v=20261231-story-video-v1"></script>
+  <script type="module" src="/vetogram-ai.js?v=20261231-story-video-v1"></script>
+  <script type="module" src="/vetogram-creative-presets.js?v=20261231-story-video-v1"></script>
+  <script src="/brand-pack.js?v=20261231-story-video-v1"></script>
+  <script src="/veto-launch-polish.js?v=20261231-story-video-v1" defer></script>
+  <script src="/vetogram-header.js?v=20261231-story-video-v1" defer></script>
+  <script src="/vetogram-command-2026.js?v=20261231-story-video-v1" defer></script>
+  <script src="/vetogram-resume-2026.js?v=20261231-story-video-v1" defer></script>
+  <script type="module" src="/vetogram-workflows-2026.js?v=20261231-story-video-v1"></script>
+  <script type="module" src="/vetogram-mission-2026.js?v=20261231-story-video-v1"></script>
+  <script src="/vetogram-noir.js?v=20261231-story-video-v1" defer></script>
+  <script src="/vetogram-experience-v4.js?v=20261231-story-video-v1" defer></script>
+  <script src="/vetogram-chat-experience-v4.js?v=20261231-story-video-v1" defer></script>
+  <script src="/vetogram-reborn-ai.js?v=20261231-story-video-v1" defer></script>
+  <script type="module" src="/vetogram-locale.js?v=20261231-story-video-v1"></script>
 </body>
 </html>

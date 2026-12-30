@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 const CONTROL_BUILD = '20261021-vetogram-identity-v1';
-import sharp from 'sharp';
+import {publishPhotoStory,publishPhotoStoryUserSession,friendlyPublishError} from '../lib/story-app-publisher.js';
+import {getViewerSession} from '../lib/viewer-sync-store.js';
+import {openJson} from '../lib/viewer-sync-crypto.js';
 import {
   trackPublishedStory,
   markStoryDeleted,
@@ -16,7 +18,6 @@ const PICK_SELECTED = 10101;
 const PICK_EXCLUDED = 10102;
 const MAX_SAVED_USERS = 100;
 const MAX_HISTORY = 12;
-const MAX_STORY_BYTES = 10 * 1024 * 1024;
 const STORY_PERIOD_SECONDS = 86400;
 
 function telegramUrl(token, method) {
@@ -150,7 +151,7 @@ function inlineMenu(settings = {}, origin = '') {
   const active = settings.audience || 'standard';
   const mark = (mode, label) => active === mode ? `✅ ${label}` : label;
   const exc = settings.excluded?.length || 0;
-  const ready = Boolean(settings.bc && settings.canStories);
+  const ready = Boolean(settings.canStories);
   // A Business connection is NOT needed just to read chats through an authorized
   // personal session. Put both user journeys above the unrelated Stories controls.
   const chatPathButtons = origin ? [
@@ -201,7 +202,6 @@ function inlineMenu(settings = {}, origin = '') {
         { text: '↶ Удалённые', web_app: { url: ghostAppUrl(origin, { screen:'chats', filter:'deleted' }) } },
       ]] : []),
       [
-        { text: mark('standard', '⚡ Стандарт'), callback_data: 'aud:standard' },
         { text: '📊 Настройки', callback_data: 'view:settings' },
       ],
       [{ text: '📸 Как публиковать', callback_data: 'view:howto' }],
@@ -261,9 +261,9 @@ async function getStoredSettings(token, chatId) {
 async function saveSettings(token, chatId, origin, settings) {
   const url = new URL('/studio.html', origin);
   url.searchParams.set('v', CONTROL_BUILD);
+  url.searchParams.set('cs', settings.canStories ? '1' : '0');
   if (settings.bc) {
     url.searchParams.set('bc', settings.bc);
-    url.searchParams.set('cs', settings.canStories ? '1' : '0');
     url.searchParams.set('cr', settings.canReadMessages ? '1' : '0');
   }
   url.searchParams.set('aud', settings.audience || 'standard');
@@ -345,7 +345,7 @@ function howToText(settings) {
     return '◉ Как работает Vetogram\n\n1. Открываешь Mini App и подключаешь свой Telegram через QR или номер.\n2. Vetogram хранит только зашифрованную пользовательскую сессию после успешного входа.\n3. Через Account Link работают Stories и Intelligence.\n4. Telegram Business подключается отдельно и только если нужны Anti-Delete, Edit History или Smart Inbox.\n5. В Connection Center всегда видно, какой доступ реально активен.\n\nОсновной вход больше не требует Telegram Business.';
   }
 
-  return `◉ Vetogram\n\n📸 Stories: выбери аудиторию и отправь фото или публикуй из Mini App.\n🛡 Privacy: открой Mini App → Privacy; нужен доступ к сообщениям в Telegram Business.\n👁 Intelligence: подключается отдельно для viewer analytics и alerts.\n💬 Chats: Vetogram archive, поиск, edits и deleted messages.\n\nСейчас аудитория Stories: ${audienceLabel(settings.audience, settings.selected)}.`;
+  return `◉ Vetogram\n\n📸 Stories: выбери аудиторию и отправь фото или видео или публикуй из Mini App.\n🛡 Privacy: открой Mini App → Privacy; нужен доступ к сообщениям в Telegram Business.\n👁 Intelligence: подключается отдельно для viewer analytics и alerts.\n💬 Chats: Vetogram archive, поиск, edits и deleted messages.\n\nСейчас аудитория Stories: ${audienceLabel(settings.audience, settings.selected)}.`;
 }
 
 async function editPanel(token, chatId, messageId, text, settings, origin = '') {
@@ -647,237 +647,14 @@ function businessConnectionIdFromActivity(update) {
 }
 
 async function downloadTelegramFile(token, fileId) {
-  const file = await tg(token, 'getFile', { file_id: fileId });
+  let file; try{file=await tg(token,'getFile',{file_id:fileId});}catch(error){if(/file is too big/i.test(error.message))throw Error('Telegram Bot API не скачивает файлы больше 20 МБ. Загрузи исходное видео через Mini App или отправь до 20 МБ.');throw error;}
   const response = await fetch(`https://api.telegram.org/file/bot${token}/${file.file_path}`);
   if (!response.ok) throw new Error(`Не удалось скачать изображение: HTTP ${response.status}`);
   return Buffer.from(await response.arrayBuffer());
 }
 
-async function preparePhoto(buffer) {
-  const rotated = await sharp(buffer).rotate().toBuffer();
-  const background = await sharp(rotated)
-    .resize(1080, 1920, { fit: 'cover', position: 'centre' })
-    .blur(28)
-    .modulate({ brightness: 0.72, saturation: 0.9 })
-    .jpeg({ quality: 82 })
-    .toBuffer();
-
-  const foreground = await sharp(rotated)
-    .resize(1080, 1920, { fit: 'inside', withoutEnlargement: false })
-    .jpeg({ quality: 94, mozjpeg: true })
-    .toBuffer();
-  const meta = await sharp(foreground).metadata();
-  const width = meta.width || 1080;
-  const height = meta.height || 1920;
-
-  const out = await sharp(background)
-    .composite([{
-      input: foreground,
-      left: Math.max(0, Math.floor((1080 - width) / 2)),
-      top: Math.max(0, Math.floor((1920 - height) / 2)),
-    }])
-    .jpeg({ quality: 92, mozjpeg: true })
-    .toBuffer();
-
-  if (out.length > MAX_STORY_BYTES) throw new Error('Готовое фото превышает лимит Telegram 10 MB');
-  return out;
-}
-
-async function postPhotoStoryBotApi(token, businessConnectionId, imageBuffer, caption = '', protect = false) {
-  const prepared = await preparePhoto(imageBuffer);
-  const form = new FormData();
-  form.set('business_connection_id', businessConnectionId);
-  form.set('content', JSON.stringify({ type: 'photo', photo: 'attach://story' }));
-  form.set('active_period', String(STORY_PERIOD_SECONDS));
-  if (caption) form.set('caption', caption.slice(0, 2048));
-  if (protect) form.set('protect_content', 'true');
-  form.set('story', new Blob([prepared], { type: 'image/jpeg' }), 'story.jpg');
-
-  const response = await fetch(telegramUrl(token, 'postStory'), { method: 'POST', body: form });
-  let data;
-  try { data = await response.json(); } catch { data = null; }
-  if (!response.ok || !data?.ok) {
-    const err = new Error(data?.description || `postStory failed: ${response.status}`);
-    err.telegram = data;
-    throw err;
-  }
-  return { id: data.result.id, transport: 'bot-api' };
-}
-
-async function resolveUsers(client, Api, usernames) {
-  const users = [];
-  const valid = [];
-  const skipped = [];
-  const unique = [...new Set((usernames || []).map(normalizeUsername).filter(Boolean))].slice(0, MAX_SAVED_USERS);
-  const batchSize = 5;
-
-  for (let offset = 0; offset < unique.length; offset += batchSize) {
-    const batch = unique.slice(offset, offset + batchSize);
-    const results = await Promise.all(batch.map(async (username) => {
-      try {
-        const resolved = await client.invoke(new Api.contacts.ResolveUsername({ username }));
-        const user = resolved?.users?.find(item => item?.accessHash !== undefined) || resolved?.users?.[0];
-        if (!user?.id) throw new Error(`Не удалось найти @${username}`);
-        return {
-          username,
-          input: new Api.InputUser({ userId: user.id, accessHash: user.accessHash ?? BigInt(0) }),
-        };
-      } catch (error) {
-        const description = error?.errorMessage || error?.message || String(error);
-        if (/USERNAME_NOT_OCCUPIED|USERNAME_INVALID|Не удалось найти/i.test(description)) {
-          console.warn('Vetogram skipped stale privacy username', { username });
-          return { username, skipped: true };
-        }
-        throw error;
-      }
-    }));
-
-    for (const result of results) {
-      if (result.skipped) skipped.push(result.username);
-      else {
-        users.push(result.input);
-        valid.push(result.username);
-      }
-    }
-  }
-
-  return { users, valid, skipped };
-}
-
-async function buildPrivacyRules(client, Api, audience, selected, excluded) {
-  const rules = [];
-  let skippedExcluded = [];
-  let skippedSelected = [];
-
-  // Telegram's story clients compose PUBLIC/CONTACTS privacy as the base
-  // allow rule first, followed by explicit disallow-user exceptions.
-  // The previous implementation reversed this order, which Telegram accepted
-  // but could cause the later allow rule to win over the exclusions.
-  if (audience === 'all') {
-    rules.push(new Api.InputPrivacyValueAllowAll({}));
-
-    if (excluded?.length) {
-      const resolved = await resolveUsers(client, Api, excluded);
-      skippedExcluded = resolved.skipped;
-      if (resolved.users.length) {
-        rules.push(new Api.InputPrivacyValueDisallowUsers({ users: resolved.users }));
-      }
-    }
-  } else if (audience === 'contacts') {
-    rules.push(new Api.InputPrivacyValueAllowContacts({}));
-
-    if (excluded?.length) {
-      const resolved = await resolveUsers(client, Api, excluded);
-      skippedExcluded = resolved.skipped;
-      if (resolved.users.length) {
-        rules.push(new Api.InputPrivacyValueDisallowUsers({ users: resolved.users }));
-      }
-    }
-  } else if (audience === 'close') {
-    rules.push(new Api.InputPrivacyValueAllowCloseFriends({}));
-  } else if (audience === 'selected') {
-    if (!selected?.length) throw new Error('Список выбранных людей пуст');
-    const resolved = await resolveUsers(client, Api, selected);
-    skippedSelected = resolved.skipped;
-    if (!resolved.users.length) {
-      throw new Error('Список выбранных людей больше не актуален. Выбери людей заново.');
-    }
-    rules.push(new Api.InputPrivacyValueAllowUsers({ users: resolved.users }));
-  } else {
-    throw new Error(`Неизвестный режим аудитории: ${audience}`);
-  }
-
-  console.log('Vetogram privacy rules built', {
-    audience,
-    rule_order: rules.map(rule => rule?.className || rule?.constructor?.name || 'unknown'),
-    excluded_requested: excluded?.length || 0,
-    excluded_skipped: skippedExcluded.length,
-    selected_requested: selected?.length || 0,
-    selected_skipped: skippedSelected.length,
-  });
-
-  return { rules, skippedExcluded, skippedSelected };
-}
-
-function deterministicRandomId(connectionId, messageId) {
-  const digest = crypto.createHash('sha256')
-    .update(`${connectionId}:${messageId}`)
-    .digest();
-  return digest.readBigInt64BE(0);
-}
-
-async function postPhotoStoryMtproto(token, connectionId, imageBuffer, caption, audience, selected, excluded, messageId, protect = false) {
-  if (!mtprotoConfigured()) throw new Error('Расширенная приватность не настроена');
-  const apiId = Number(process.env.TELEGRAM_API_ID);
-  const apiHash = String(process.env.TELEGRAM_API_HASH || '');
-  const [{ TelegramClient, Api }, { StringSession }, { CustomFile }] = await Promise.all([
-    import('teleproto'), import('teleproto/sessions/index.js'), import('teleproto/client/uploads.js'),
-  ]);
-
-  const client = new TelegramClient(new StringSession(''), apiId, apiHash, { connectionRetries: 3, useWSS: false });
-  try {
-    await client.start({ botAuthToken: token, onError: e => console.error('MTProto auth error', e) });
-    const updates = await client.invoke(new Api.account.GetBotBusinessConnection({ connectionId }));
-    const update = updates?.updates?.find(item => item?.connection?.connectionId === connectionId);
-    const userId = update?.connection?.userId;
-    if (!userId) throw new Error('Не удалось определить подключённый аккаунт');
-    const businessUser = updates?.users?.find(item => String(item?.id) === String(userId));
-    const peer = new Api.InputPeerUser({ userId, accessHash: businessUser?.accessHash ?? BigInt(0) });
-
-    // Validate and clean privacy before doing image processing/upload work.
-    const privacy = await buildPrivacyRules(client, Api, audience, selected, excluded);
-
-    // stories.canSendStory is not available to bot sessions and returns BOT_METHOD_INVALID.
-    // stories.sendStory itself is explicitly business-bot capable when the controlled
-    // business user's peer is supplied directly.
-    const prepared = await preparePhoto(imageBuffer);
-    const uploaded = await client.uploadFile({
-      file: new CustomFile('story.jpg', prepared.length, '', prepared),
-      workers: 1,
-    });
-    const randomId = deterministicRandomId(connectionId, messageId);
-
-    const result = await client.invoke(new Api.stories.SendStory({
-      peer,
-      media: new Api.InputMediaUploadedPhoto({ file: uploaded }),
-      caption: caption ? caption.slice(0, 2048) : undefined,
-      privacyRules: privacy.rules,
-      randomId,
-      period: STORY_PERIOD_SECONDS,
-      noforwards: Boolean(protect),
-    }));
-    const idUpdate = result?.updates?.find(item => item?.className === 'UpdateStoryID' || item?.randomId?.toString?.() === randomId.toString());
-    return {
-      id: idUpdate?.id ?? 'ok',
-      transport: 'mtproto',
-      skippedExcluded: privacy.skippedExcluded,
-      skippedSelected: privacy.skippedSelected,
-    };
-  } finally {
-    await client.disconnect().catch(() => {});
-  }
-}
-
-function isTransientMtprotoError(error) {
-  const description = String(error?.errorMessage || error?.message || error || '');
-  return /ETIMEDOUT|ECONNRESET|EAI_AGAIN|socket hang up|connection closed|timed out|network error/i.test(description)
-    && !/FLOOD_WAIT|STORY_SEND_FLOOD/i.test(description);
-}
-
-async function postPhotoStoryMtprotoWithRetry(...args) {
-  try {
-    return await postPhotoStoryMtproto(...args);
-  } catch (error) {
-    if (!isTransientMtprotoError(error)) throw error;
-    console.warn('Vetogram transient MTProto failure, retrying once', {
-      error: error?.errorMessage || error?.message || String(error),
-    });
-    return postPhotoStoryMtproto(...args);
-  }
-}
-
 function sharedUsernames(usersShared) {
-  return [...new Set((usersShared?.users || []).map(u => normalizeUsername(u.username)).filter(Boolean))];
+  return [...new Set((usersShared?.users || []).filter(u=>/^\d{1,20}$/.test(String(u.user_id||''))).map(u=>'id_'+u.user_id+(u.username?'_'+normalizeUsername(u.username):'')))];
 }
 
 function friendlyError(description = '') {
@@ -904,6 +681,10 @@ function isSupportedImageDocument(message) {
 }
 
 function extractImage(message) {
+  if(message.video?.file_id || (message.document?.file_id && /^video\//i.test(message.document.mime_type||''))){
+    const video=message.video||message.document;
+    return {fileId:video.file_id,caption:message.caption||'',mediaType:'video'};
+  }
   if (message.photo?.length) {
     return {
       fileId: message.photo[message.photo.length - 1].file_id,
@@ -1146,7 +927,7 @@ export default async function handler(req, res) {
       const chatId = q.message?.chat?.id;
       const messageId = q.message?.message_id;
       const action = String(q.data || '');
-      if (!chatId || !messageId) {
+      if (!chatId || !messageId || q.message?.chat?.type!=='private' || String(q.from?.id)!==String(chatId)) {
         res.status(200).json({ ok: true, ignored: true });
         return;
       }
@@ -1163,7 +944,7 @@ export default async function handler(req, res) {
         } else if (audience !== 'standard' && !mtprotoConfigured()) {
           await showPanel(token, chatId, origin, settings, '⚠️ Расширенная аудитория временно недоступна.', messageId);
         } else {
-          const next = { ...settings, audience, picking: '' };
+          const next = { ...settings, audience, excluded:['all','contacts'].includes(audience)?settings.excluded:[], picking: '' };
           await saveSettings(token, chatId, origin, next);
           await showPanel(token, chatId, origin, next, homeText(next), messageId);
         }
@@ -1236,6 +1017,9 @@ export default async function handler(req, res) {
     }
 
     const chatId = message.chat.id;
+    if(message.chat.type !== 'private' || String(message.from?.id)!==String(chatId)){
+      res.status(200).json({ok:true,ignored:true});return;
+    }
     let settings = await getStoredSettings(token, chatId);
     const text = String(message.text || '').trim();
     const webAppData = String(message.web_app_data?.data || '');
@@ -1300,6 +1084,15 @@ export default async function handler(req, res) {
     }
 
     if (command === '/stories') {
+      const refreshed = await refreshConnection(token,chatId,origin,settings);
+      const session=await getViewerSession(String(chatId)).catch(()=>null);
+      const ready=Boolean(session?.status==='active'&&String(session.telegram_account_user_id)===String(chatId)&&session.session_ciphertext);
+      await showFreshPanel(token,chatId,origin,{...refreshed.settings,canStories:refreshed.settings.canStories||ready},
+        'Истории · отправь фото или MP4 прямо в этот чат.\n\nСначала выбери аудиторию ниже. Исключения применяются без блокировки людей. Настройки Telegram из другого приложения не импортируются. Уведомления зрителей управляются Telegram.');
+      res.status(200).json({ok:true,screen:'publish'});return;
+    }
+
+    if (command === '/stories_app') {
       await sendAppShortcut(
         token,
         chatId,
@@ -1452,22 +1245,23 @@ export default async function handler(req, res) {
       const requestId = Number(message.users_shared.request_id);
       await removePicker(token, chatId, settings);
 
-      if (!usernames.length) {
-        const next = { ...settings, picking: '', pickerMessage: null };
+      if (!usernames.length || missing) {
+        const next = { ...settings, pickerMessage: null };
         await saveSettings(token, chatId, origin, next);
-        await showPanel(token, chatId, origin, next, '⚠️ У выбранных людей нет доступных @username. Telegram не даёт боту достаточно данных для автоматической Story-приватности. Пришли их @username одним сообщением.');
+        await showPanel(token, chatId, origin, next, 'Telegram не вернул все идентификаторы. Повтори выбор или нажми «Отмена». До этого публикация не выполняется.');
         res.status(200).json({ ok: true, missing_usernames: total });
         return;
       }
 
       if (requestId === PICK_EXCLUDED) {
+        if(missing){await showPanel(token,chatId,origin,settings,'Не удалось получить все выбранные идентификаторы. Повтори выбор. История не будет опубликована до завершения выбора.');res.status(200).json({ok:false});return;}
         const merged = [...new Set([...(settings.excluded || []), ...usernames])].slice(0, MAX_SAVED_USERS);
-        const next = { ...settings, excluded: merged, picking: '', pickerMessage: null };
+        const next = { ...settings, audience:['all','contacts'].includes(settings.audience)?settings.audience:'contacts', excluded: merged, picking: '', pickerMessage: null };
         await saveSettings(token, chatId, origin, next);
         await showPanel(token, chatId, origin, next, `${homeText(next)}${missing ? `\n\n⚠️ ${missing} выбранных без @username не добавлены.` : ''}`);
       } else if (requestId === PICK_SELECTED) {
         const merged = [...new Set([...(settings.selected || []), ...usernames])].slice(0, MAX_SAVED_USERS);
-        const next = { ...settings, audience: 'selected', selected: merged, picking: '', pickerMessage: null };
+        const next = { ...settings, audience: 'selected', excluded:[], selected: merged, picking: '', pickerMessage: null };
         await saveSettings(token, chatId, origin, next);
         await showPanel(token, chatId, origin, next, `${homeText(next)}\n\n➕ Добавлено: ${usernames.length}. Всего выбранных: ${merged.length}. Нажми «🎯 Выбранные» ещё раз, чтобы добавить следующую группу.${missing ? `\n⚠️ ${missing} выбранных без @username не добавлены.` : ''}`);
       } else {
@@ -1484,11 +1278,11 @@ export default async function handler(req, res) {
       if (usernames.length) {
         await removePicker(token, chatId, settings);
         if (settings.picking === 'exclude') {
-          const next = { ...settings, excluded: [...new Set([...(settings.excluded || []), ...usernames])].slice(0, MAX_SAVED_USERS), picking: '', pickerMessage: null };
+          const next = { ...settings, audience:['all','contacts'].includes(settings.audience)?settings.audience:'contacts', excluded: [...new Set([...(settings.excluded || []), ...usernames])].slice(0, MAX_SAVED_USERS), picking: '', pickerMessage: null };
           await saveSettings(token, chatId, origin, next);
           await showPanel(token, chatId, origin, next);
         } else {
-          const next = { ...settings, audience: 'selected', selected: [...new Set([...(settings.selected || []), ...usernames])].slice(0, MAX_SAVED_USERS), picking: '', pickerMessage: null };
+          const next = { ...settings, audience: 'selected', excluded:[], selected: [...new Set([...(settings.selected || []), ...usernames])].slice(0, MAX_SAVED_USERS), picking: '', pickerMessage: null };
           await saveSettings(token, chatId, origin, next);
           await showPanel(token, chatId, origin, next);
         }
@@ -1500,8 +1294,10 @@ export default async function handler(req, res) {
     const image = extractImage(message);
     if (image) {
       const current = await getStoredSettings(token, chatId);
-      const connectionId = message.business_connection_id || current.bc;
-      if (!connectionId) {
+      const connectionId = current.bc;
+      const sessionRow=await getViewerSession(String(chatId)).catch(()=>null);
+      const canUserSession=Boolean(sessionRow?.status==='active'&&String(sessionRow.telegram_account_user_id)===String(chatId)&&sessionRow.session_ciphertext);
+      if (!connectionId && !canUserSession) {
         await showPanel(token, chatId, origin, current, '🔌 Сначала подключи аккаунт. Нажми «🔗 Подключить аккаунт» и выполни 4 коротких шага.');
         res.status(200).json({ ok: true, needs_rebind: true });
         return;
@@ -1516,12 +1312,16 @@ export default async function handler(req, res) {
         return;
       }
 
-      const connection = await tg(token, 'getBusinessConnection', { business_connection_id: connectionId });
-      if (!message?.from?.id || String(connection?.user?.id)!==String(message.from.id) ||
-          String(connection?.id)!==String(connectionId))
+      if(current.processing){await showPanel(token,chatId,origin,current,'Предыдущая публикация ещё обрабатывается.');res.status(200).json({ok:false});return;}
+      const connection = connectionId?await tg(token,'getBusinessConnection',{business_connection_id:connectionId}).catch(()=>null):null;
+      if (connection && (!message?.from?.id || String(connection?.user?.id)!==String(message.from.id) ||
+          String(connection?.id)!==String(connectionId)))
         throw new Error('BUSINESS_STORY_OWNER_OR_CONNECTION_MISMATCH');
-      if (!connection.is_enabled) throw new Error('Business connection is disabled');
-      if (!connection.rights?.can_manage_stories) throw new Error('Нет права can_manage_stories');
+      const canBusiness=Boolean(connection?.is_enabled&&connection?.rights?.can_manage_stories);
+      if(!canUserSession&&!canBusiness)throw Error('Нет разрешения управлять Stories. Подключи аккаунт Telegram.');
+      if(current.picking){await showPanel(token,chatId,origin,current,'Заверши выбор людей или нажми «Отмена». История не опубликована.');res.status(200).json({ok:false});return;}
+      if(current.audience==='standard'){await showPanel(token,chatId,origin,current,'Сначала выбери «Мои контакты», «Выбранные», «Близкие друзья» или «Все». Стандарт не импортирует сохранённые исключения Telegram.');res.status(200).json({ok:false});return;}
+
       if (current.audience === 'standard' && current.excluded?.length) {
         await showPanel(token, chatId, origin, current, '⚠️ Исключения не работают в режиме «Стандарт». Выбери «Все», «Мои контакты», «Близкие друзья» или «Выбранные».');
         res.status(200).json({ ok: true });
@@ -1556,9 +1356,10 @@ export default async function handler(req, res) {
       });
 
       const original = await downloadTelegramFile(token, image.fileId);
-      const story = pre.audience === 'standard'
-        ? await postPhotoStoryBotApi(token, connectionId, original, image.caption, pre.protect)
-        : await postPhotoStoryMtprotoWithRetry(token, connectionId, original, image.caption, pre.audience, pre.selected, pre.excluded, message.message_id, pre.protect);
+      const payload={imageBuffer:original,mediaType:image.mediaType||'photo',caption:image.caption,audience:pre.audience,selected:pre.selected,excluded:pre.excluded,nonce:'bot:'+chatId+':'+message.message_id,protect:pre.protect};
+      const story=canUserSession
+        ? await publishPhotoStoryUserSession({...payload,session:(await openJson(sessionRow.session_ciphertext,'session:'+chatId)).session,ownerId:String(chatId)})
+        : await publishPhotoStory({...payload,token,businessConnectionId:connectionId});
 
       console.log('Vetogram publish success', {
         chat_id: chatId,
@@ -1595,7 +1396,7 @@ export default async function handler(req, res) {
         console.warn('Deep Intelligence story tracking skipped', error?.message || error);
       });
       const cleaned = [...skippedExcluded, ...skippedSelected];
-      await showPanel(token, chatId, origin, next, `✅ Story опубликована\n\n👁 ${audienceLabel(next.audience, next.selected)}${next.excluded?.length ? `\n🚫 Кроме: ${next.excluded.map(u => `@${u}`).join(', ')}` : ''}${next.protect ? '\n🛡 Защита включена' : ''}${cleaned.length ? `\n\n🧹 Удалил из приватности неактуальные usernames: ${cleaned.map(u => `@${u}`).join(', ')}` : ''}\n\n📸 Отправь следующее фото — настройки сохранятся.`);
+      await showPanel(token, chatId, origin, next, `✅ Story опубликована\n\n👁 ${audienceLabel(next.audience, next.selected)}${next.excluded?.length ? `\n🚫 Кроме: ${next.excluded.map(u => `@${u}`).join(', ')}` : ''}${next.protect ? '\n🛡 Защита включена' : ''}${cleaned.length ? `\n\n🧹 Удалил из приватности неактуальные usernames: ${cleaned.map(u => `@${u}`).join(', ')}` : ''}\n\n📸 Отправь следующее фото или видео — настройки сохранятся.`);
       res.status(200).json({ ok: true, story_id: story.id, transport: story.transport });
       return;
     }
@@ -1622,15 +1423,16 @@ export default async function handler(req, res) {
     if (chatId) {
       let settings = await getStoredSettings(token, chatId).catch(() => defaultSettings());
       if (update?.message?.message_id && settings.lastMessage === update.message.message_id) {
-        settings = { ...settings, lastMessage: null, lastStory: null, processing: false };
+        settings = { ...settings, lastMessage: /STORY_PUBLISH_RESULT_UNCERTAIN|DELETE_UNCONFIRMED|network|timeout|ECONNRESET|ETIMEDOUT/i.test(description)?settings.lastMessage:null, lastStory: null, processing: false };
         await saveSettings(token, chatId, origin, settings).catch(() => {});
       }
       try {
-        await showPanel(token, chatId, origin, settings, `❌ Не получилось опубликовать\n\n${friendlyError(description)}\n\nПопробуй отправить фото ещё раз.`);
+        await showPanel(token, chatId, origin, settings, `❌ Не получилось опубликовать\n\n${friendlyPublishError(description)}\n\nПроверь настройки и отправь фото или видео ещё раз.`);
       } catch {
-        await showFreshPanel(token, chatId, origin, { ...settings, panel: null }, `❌ Не получилось опубликовать\n\n${friendlyError(description)}\n\nПопробуй отправить фото ещё раз.`).catch(() => {});
+        await showFreshPanel(token, chatId, origin, { ...settings, panel: null }, `❌ Не получилось опубликовать\n\n${friendlyPublishError(description)}\n\nПроверь настройки и отправь фото или видео ещё раз.`).catch(() => {});
       }
     }
     res.status(200).json({ ok: false, error: description });
   }
 }
+

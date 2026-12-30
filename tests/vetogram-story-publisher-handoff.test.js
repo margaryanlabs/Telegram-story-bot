@@ -49,7 +49,7 @@ function setup({slow=false,publishSlow=false}={}){
       dataUrl:'data:image/jpeg;base64,QUJD',blob:{size:600}
     })}):{dataUrl:'data:image/jpeg;base64,QUJD',blob:{size:600}};
   const state={
-    processing:false,ready:true,audience:'standard',selected:[],excluded:[],
+    processing:false,ready:true,audience:'contacts',selected:[],excluded:[],
     protect:false,businessPermissions:{stories:true}
   };
   const storage={removed:[],removeItem(key){this.removed.push(key)}};
@@ -112,6 +112,7 @@ test('a public Portal link is sent only after separate checkbox and confirmation
     file:s.jpeg,caption:'Public Story',portalLink:s.url,ownerId:'111',stillCurrent:()=>true
   });
   s.el('storyPortalConfirm').checked=true;
+  s.state.audience='standard';
   await s.publishComposerStory();
   assert.equal(s.calls[1].payload.portalLink,s.url);
   assert.match(s.sheets.at(-1),/Кликабельный Portal подтверждён/);

@@ -70,13 +70,13 @@ function publishFixture(answer){
   const tg={initData:'signed-owner'},fields={storyCaption:{value:'Тестовая Story'},
     storyFileInput:{clicked:0,click(){this.clicked++}},selectedRow:{click(){}}
   };
-  const state={audience:'standard',selected:[],excluded:[],processing:false,
+  const state={audience:'contacts',selected:[],excluded:[],processing:false,
     ready:true,lastStory:'884',protect:false};
   let busy=false,clears=0,published=0;
   const controller=new Function('tg','state','viewerState','$','telegramAccountReady',
     'renderPublish','haptic','api','resetComposer','notify','showToast','audienceLabel',
     'escapeHtml','openSheet','connectionHelpSheet','refreshViewerSync','refreshViewerAnalytics',
-    "let composerBusy=false,composerDataUrl='data:image/jpeg;base64,photo',composerOwner='signed-owner',composerNonce='nonce',selectedViewerStory=null;"+
+    "let composerBusy=false,composerFile={name:'photo.jpg',type:'image/jpeg'},composerDataUrl='data:image/jpeg;base64,photo',composerOwner='signed-owner',composerNonce='nonce',selectedViewerStory=null;"+
     "let composerPortalHandoff=null,composerGeneration=0,viewerOwnerEpoch=0;"+
     'function ensureComposerIdentity(){};'+
     appPublish+';return publishComposerStory')(
@@ -111,7 +111,7 @@ test('personal Story publisher validates real MTProto account before any upload'
   assert.ok(personal.indexOf('verifyTelegramClientOwner(client, String(ownerId))')<
     personal.indexOf("client.getInputEntity('me')"));
   assert.ok(personal.indexOf('verifyTelegramClientOwner(client, String(ownerId))')<
-    personal.indexOf('client.uploadFile('));
+    personal.indexOf('uploadStoryMedia('));
   assert.match(server,/ownerId: String\(chatId\)/);
   assert.match(mtprotoOwner,/sameTelegramAccount\(ownerId, me\?\.id\)/);
   assert.match(send,/await verifyTelegramClientOwner\(client,userId\)/);

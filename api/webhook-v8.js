@@ -61,7 +61,7 @@ async function getStoredState(token, chatId) {
 }
 
 function isSupportedImageMessage(message) {
-  if (message?.photo?.length) return true;
+  if (message?.photo?.length || message?.video?.file_id || (message?.document?.file_id && /^video\//i.test(message.document.mime_type||''))) return true;
   const mime = String(message?.document?.mime_type || '').toLowerCase();
   return Boolean(message?.document?.file_id && ['image/jpeg', 'image/png', 'image/webp'].includes(mime));
 }
