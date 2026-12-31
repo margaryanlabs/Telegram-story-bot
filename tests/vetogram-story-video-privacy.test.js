@@ -27,14 +27,15 @@ test('a changed username cannot be accepted as an excluded native-picker identit
 test('a native picker contact with no username resolves by the exact account ID',async()=>{
  const client={invoke:async()=>({users:[{id:123n,accessHash:456n}]})};
  const result=await buildPrivacyRules(client,Api,'contacts',[],['id_123']);
- const [base,exception]=result.rules;
+ const [exception,base]=result.rules;
  assert.equal(exception.users[0].userId,123n);
  assert.equal(base.className,'InputPrivacyValueAllowContacts');
- const returned={contacts:true,privacy:[{className:'PrivacyValueAllowContacts'},{className:'PrivacyValueDisallowUsers',users:[123n]}]};
+ const returned={contacts:true,privacy:[{className:'PrivacyValueDisallowUsers',users:[123n]},{className:'PrivacyValueAllowContacts'}]};
  assert.equal(storyMatchesExactPrivacy(returned,'contacts',result.rules),true);
  assert.equal(storyMatchesExactPrivacy({...returned,privacy:[returned.privacy[0]]},'contacts',result.rules),false);
- assert.equal(storyMatchesExactPrivacy({...returned,privacy:[returned.privacy[0],{className:'PrivacyValueDisallowUsers',users:[999n]}]},'contacts',result.rules),false);
+ assert.equal(storyMatchesExactPrivacy({...returned,privacy:[{className:'PrivacyValueDisallowUsers',users:[999n]},returned.privacy[1]]},'contacts',result.rules),false);
  assert.equal(storyMatchesExactPrivacy({...returned,public:true},'contacts',result.rules),false);
+ assert.equal(storyMatchesExactPrivacy({...returned,privacy:[...returned.privacy].reverse()},'contacts',result.rules),false);
 });
 test('real 720x1280 HEVC story retains AAC audio, preserves duration, is a valid MP4',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'vetogram-test-'));

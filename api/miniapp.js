@@ -2,7 +2,7 @@ import {claimStoryLease,releaseStoryLease} from '../lib/vetogram-story-lease.js'
 import {privateRequestUser} from '../lib/vetogram-private-auth.js';
 import {businessConnectionReadiness} from '../lib/vetogram-business-readiness.js';
 import crypto from 'node:crypto';
-import { publishPhotoStory, publishPhotoStoryUserSession, deleteStoryUserSession, friendlyPublishError, preflightUserStory, storyFailureCode, publishWithBusinessFallback, STORY_PERIOD_SECONDS } from '../lib/story-app-publisher.js';
+import { publishPhotoStory, publishPhotoStoryUserSession, deleteStoryUserSession, friendlyPublishError, preflightUserStory, storyFailureCode, publishWithBusinessFallback, assertBusinessStoryAudience, STORY_PERIOD_SECONDS } from '../lib/story-app-publisher.js';
 import {beginStoryVideoUpload,storeStoryVideoChunk,cancelStoryVideoUpload,readStoryVideoUpload} from '../lib/story-video-upload.js';
 import {validateStoryPortalLink} from '../lib/story-portal-media-area.js';
 import {
@@ -602,13 +602,18 @@ export default async function handler(req, res) {
             if(business.live&&business.rights&&settings.bc){
               // A verified business permission is not proof Telegram will
               // accept a particular publish. Keep the original audience.
-              gate={checked:true,allowed:true,route:'business',personalCode:code,businessPermissionVerified:true};
+              gate={checked:true,allowed:true,route:'business-public-only',personalCode:code,businessPermissionVerified:true,businessPublicOnly:true};
               console.info('[story-preflight] verified_business_permission');
             }
           }
           if(!gate.businessPermissionVerified)gate={checked:true,allowed:false,code:code||'CHECK_FAILED',reason:telegramOwnerError(error)?.error||(code?friendlyPublishError(code):'Не удалось проверить разрешение Telegram. Повтори проверку.')};
           console.warn('[story-preflight]',JSON.stringify({code:code||'CHECK_FAILED',businessPermissionVerified:!!gate.businessPermissionVerified}));
         }
+      }else if(settings.canStories&&settings.bc){
+        const business=await refreshConnection(token,chatId,baseUrl,settings);
+        settings=business.settings;
+        const verified=business.live&&business.rights&&Boolean(settings.bc);
+        gate=verified?{checked:true,allowed:true,route:'business-public-only',businessPermissionVerified:true,businessPublicOnly:true}:{checked:true,allowed:false,reason:'Не удалось подтвердить разрешение бизнес-бота.'};
       }
       return res.status(200).json({ok:true,state:{...publicState(settings),publishGate:gate}});
     }
@@ -746,6 +751,7 @@ export default async function handler(req, res) {
 
       try {
         let story;
+        if(canPublishBusiness&&!canPublishUserSession&&pre.audience!=='standard')assertBusinessStoryAudience(pre.audience,pre.selected,pre.excluded);
         if(mediaType==='video' && canPublishBusiness && (pre.audience==='standard'||!canPublishUserSession)) imageBuffer=await readStoryVideoUpload(chatId,token,body.uploadTicket);
         // Prefer the verified owner session for explicit audiences, especially
         // contact IDs without usernames. Bot API defaults are not native UI privacy.
@@ -769,7 +775,7 @@ export default async function handler(req, res) {
           const decrypted = await openJson(userSessionRow.session_ciphertext, `session:${chatId}`);
           story = await publishWithBusinessFallback({
             businessVerified:canPublishBusiness,
-            audience:pre.audience,
+            audience:pre.audience,selected:pre.selected,excluded:pre.excluded,
             publishPersonal:()=>publishPhotoStoryUserSession({
             session: decrypted.session,
             ownerId: String(chatId),
