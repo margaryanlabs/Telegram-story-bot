@@ -12,8 +12,8 @@
 <link rel="manifest" href="/private/manifest.webmanifest">
 <link rel="icon" href="/private/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/private/icon-192.png">
-<link rel="stylesheet" href="/private/private-v2.css">
-<script src="/private/private-v2.js" defer></script>
+<link rel="stylesheet" href="/private/private-v3.css">
+<script src="/private/private-v3.js" defer></script>
 </head>
 <body class="app-shell">
 <div id="welcome-screen" class="welcome">
@@ -89,31 +89,46 @@
    <button id="logout" class="setting-link">Выйти из PWA</button>
  </div>
 </dialog>
-<dialog id="story-composer-modal" class="dialog story-dialog">
- <header><strong>Новая история</strong><button data-close="story-composer-modal" class="icon" aria-label="Закрыть">×</button></header>
+<dialog id="story-composer-modal" class="dialog story-dialog story-editor">
+ <header class="editor-head"><strong>Новая история</strong><label class="editor-change" for="composer-file-input">＋ <span id="story-change-label">Выбрать медиа</span></label><button data-close="story-composer-modal" class="icon" aria-label="Закрыть">×</button></header>
+ <input id="composer-file-input" type="file" accept="image/jpeg,image/png,image/webp,video/*" hidden>
  <div class="story-layout">
   <div class="story-preview-wrap">
    <div id="story-preview" class="story-preview">
      <img id="composer-preview-img" alt="Предпросмотр фото" hidden>
-     <video id="composer-preview-video" playsinline controls preload="metadata" hidden></video>
-     <div id="story-placeholder"><span>⊕</span><p>Добавь фото или видео</p></div><span id="composer-preview-caption"></span>
+     <video id="composer-preview-video" playsinline preload="metadata" hidden></video>
+     <label id="story-placeholder" for="composer-file-input"><span>＋</span><b>Фото или видео</b><small>Выбрать из галереи</small></label>
+     <button id="story-preview-play" class="preview-play" hidden aria-label="Воспроизвести видео">▶</button><span id="composer-preview-caption"></span>
    </div>
-   <label class="primary upload-label">Выбрать фото / видео<input id="composer-file-input" type="file" accept="image/jpeg,image/png,image/webp,video/*" hidden></label>
   </div>
   <div class="story-options">
-   <label>Фильтр</label>
-   <div id="composer-filter-options" class="filter-options"><button data-filter="original" class="selected"><i class="filter-sample filter-original"></i>Original</button><button data-filter="leica"><i class="filter-sample filter-leica"></i>Leica</button><button data-filter="noir"><i class="filter-sample filter-noir"></i>Noir</button><button data-filter="film"><i class="filter-sample filter-film"></i>Film</button><button data-filter="silver"><i class="filter-sample filter-silver"></i>Silver</button></div>
-   <div id="trim-controls" hidden><label>Обрезка видео <span id="trim-duration"></span></label><div class="trim-row"><label>Начало, сек<input id="trim-start" type="number" min="0" step="0.1" value="0"></label><label>Конец, сек<input id="trim-end" type="number" min="0.5" step="0.1" value="60"></label></div><button id="preview-trim" class="subtle">Просмотреть отрезок</button></div>
-   <label for="composer-caption-input">Подпись</label><textarea id="composer-caption-input" maxlength="2048" rows="2" placeholder="Добавить подпись…"></textarea>
-   <label for="composer-privacy">Кто увидит историю</label><select id="composer-privacy" required><option value="">Выбрать аудиторию</option><option value="all">Все</option><option value="contacts">Мои контакты</option><option value="close">Близкие друзья</option><option value="selected">Только выбранные</option></select>
-   <div id="audience-selected" hidden><label for="selected-people">Выбранные пользователи (@username)</label><textarea id="selected-people" rows="2" placeholder="@username"></textarea></div>
-   <div id="audience-excluded" hidden><label for="excluded-people">Кроме этих людей (@username)</label><textarea id="excluded-people" rows="2" placeholder="@username"></textarea></div>
-   <p class="small">Список VETOGRAM. Исключения из настроек Telegram не импортируются автоматически. Никого не блокируем.</p>
-   <label class="check"><input id="composer-protect-toggle" type="checkbox"> Запретить пересылку и сохранение</label>
-   <div id="story-status" class="status small" role="status"></div><progress id="story-progress" max="100" value="0" hidden></progress>
-   <button id="btn-publish-story" class="primary" disabled>Опубликовать историю</button>
+    <div id="editor-media-tools" hidden>
+      <div class="editor-section-head"><span>Фильтры</span><span id="filter-current">Original</span></div>
+      <div id="composer-filter-options" class="filter-options">
+       <button data-filter="original" class="selected"><i class="filter-sample"></i>Original</button><button data-filter="leica"><i class="filter-sample"></i>Leica</button><button data-filter="noir"><i class="filter-sample"></i>Noir</button><button data-filter="film"><i class="filter-sample"></i>Film</button><button data-filter="silver"><i class="filter-sample"></i>Silver</button>
+      </div>
+      <div id="trim-controls" hidden>
+       <div class="editor-section-head"><span>Обрезка</span><span id="trim-duration">0:00</span></div>
+       <div class="trim-track"><div id="trim-selection"></div><input id="trim-start" type="range" aria-label="Начало видео" min="0" step="0.1" value="0"><input id="trim-end" type="range" aria-label="Конец видео" min="0.5" step="0.1" value="60"></div>
+       <div class="trim-times"><span id="trim-in">0:00</span><button id="preview-trim" class="subtle">▶ Предпросмотр</button><span id="trim-out">0:00</span></div>
+      </div>
+    </div>
+    <textarea id="composer-caption-input" aria-label="Подпись к истории" maxlength="2048" rows="2" placeholder="Добавить подпись…"></textarea>
+    <details id="audience-panel" class="audience-panel"><summary><span>Аудитория</span><strong id="audience-summary">Выбрать</strong><span class="chevron">›</span></summary>
+     <div class="audience-body"><label for="composer-privacy">Кто увидит историю</label><select id="composer-privacy" required><option value="">Выбрать аудиторию</option><option value="all">Все</option><option value="contacts">Мои контакты</option><option value="close">Близкие друзья</option><option value="selected">Только выбранные</option></select>
+      <div id="audience-selected" hidden><label for="selected-people">Только выбранные (@username или ID)</label><textarea id="selected-people" rows="2" placeholder="@username"></textarea></div>
+      <div id="audience-excluded" hidden><label for="excluded-people">Исключить (@username или ID)</label><textarea id="excluded-people" rows="2" placeholder="@username"></textarea></div>
+      <p class="small">Исключения из Telegram автоматически не импортируются. Блокировки не применяются.</p>
+      <label class="check"><input id="composer-protect-toggle" type="checkbox"> Запретить пересылку и сохранение</label>
+     </div>
+    </details>
   </div>
  </div>
+ <footer class="editor-footer">
+   <div id="story-status" class="status" role="status"></div><progress id="story-progress" max="100" value="0" hidden></progress>
+   <button id="story-recheck" type="button" class="subtle" hidden>Проверить разрешение ещё раз</button>
+   <button id="btn-publish-story" class="primary" disabled>Опубликовать историю <span aria-hidden="true">↗</span></button>
+ </footer>
 </dialog>
 <dialog id="story-viewer-modal" class="viewer">
  <header><span id="story-viewer-author"></span><button data-close="story-viewer-modal" class="icon" aria-label="Закрыть">×</button></header>

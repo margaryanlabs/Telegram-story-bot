@@ -162,7 +162,7 @@ export default async function handler(req, res) {
     } else if (resultPayload?.duplicate) {
       await bestEffortUi('story_duplicate_notice',()=>editMessage(token, chatId, progressMessage.message_id, 'Повторная отправка не выполнена. Проверь свои Stories в Telegram.'));
     } else {
-      await bestEffortUi('story_failed_notice',()=>editMessage(token, chatId, progressMessage.message_id, resultPayload?.busy?'Другая публикация ещё выполняется.':resultPayload?.error?'Не удалось подтвердить публикацию. Проверь сообщение с причиной.':'История не опубликована. Проверь аудиторию и подключение.'));
+      await bestEffortUi('story_failed_notice',()=>editMessage(token, chatId, progressMessage.message_id, resultPayload?.busy?'Другая публикация ещё выполняется.':resultPayload?.reason?('Публикация не выполнена.\n'+resultPayload.reason):resultPayload?.error?'Не удалось подтвердить публикацию. Проверь сообщение с причиной.':'История не опубликована. Проверь аудиторию и подключение.'));
     }
   }
   return {statusCode,payload:resultPayload||{ok:false}};

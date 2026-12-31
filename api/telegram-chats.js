@@ -1,3 +1,4 @@
+import {voiceMetadata} from '../lib/vetogram-voice-meta.js';
 import {profilePreview,photoPreview,dialogFolders,matchFolders} from '../lib/vetogram-private-inbox.js';
 import {privateRequestUser} from '../lib/vetogram-private-auth.js';
 import { openJson } from '../lib/viewer-sync-crypto.js';
@@ -108,6 +109,7 @@ export function messageInfo(message,group=false){
   return {
     id:mid,date:dateString(message),out:Boolean(message?.out),
     text:userText(message),media:mediaType(message),
+    ...(typeof voiceMetadata==='function'?voiceMetadata(message):{}),
     edited:Boolean(message?.editDate),sender:group?sender:null,
     replyTo:Number.isSafeInteger(Number(message?.replyTo?.replyToMsgId))
       ? Number(message.replyTo.replyToMsgId) : null,

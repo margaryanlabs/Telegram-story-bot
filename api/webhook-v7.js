@@ -1,7 +1,7 @@
 import {claimStoryLease,releaseStoryLease} from '../lib/vetogram-story-lease.js';
 import crypto from 'node:crypto';
 const CONTROL_BUILD = '20261021-vetogram-identity-v1';
-import {publishPhotoStory,publishPhotoStoryUserSession,friendlyPublishError} from '../lib/story-app-publisher.js';
+import {publishPhotoStory,publishPhotoStoryUserSession,friendlyPublishError,storyFailureCode} from '../lib/story-app-publisher.js';
 import {getViewerSession} from '../lib/viewer-sync-store.js';
 import {openJson} from '../lib/viewer-sync-crypto.js';
 import {
@@ -1354,11 +1354,10 @@ export default async function handler(req, res) {
         transport: pre.audience === 'standard' ? 'bot-api' : 'mtproto',
       });
 
-      const original = await downloadTelegramFile(token, image.fileId);
-      const payload={imageBuffer:original,mediaType:image.mediaType||'photo',caption:image.caption,audience:pre.audience,selected:pre.selected,excluded:pre.excluded,nonce:'bot:'+chatId+':'+message.message_id,protect:pre.protect};
+      const payload={mediaType:image.mediaType||'photo',caption:image.caption,audience:pre.audience,selected:pre.selected,excluded:pre.excluded,nonce:'bot:'+chatId+':'+message.message_id,protect:pre.protect};
       const story=canUserSession
-        ? await publishPhotoStoryUserSession({...payload,session:(await openJson(sessionRow.session_ciphertext,'session:'+chatId)).session,ownerId:String(chatId)})
-        : await publishPhotoStory({...payload,token,businessConnectionId:connectionId});
+        ? await publishPhotoStoryUserSession({...payload,loadImageBuffer:()=>downloadTelegramFile(token,image.fileId),session:(await openJson(sessionRow.session_ciphertext,'session:'+chatId)).session,ownerId:String(chatId)})
+        : await publishPhotoStory({...payload,imageBuffer:await downloadTelegramFile(token,image.fileId),token,businessConnectionId:connectionId});
 
       console.log('Vetogram publish success', {
         audience: pre.audience,
@@ -1416,7 +1415,8 @@ export default async function handler(req, res) {
         error: error?.telegram?.description || error?.message || String(error),
       });
     }
-    const description = error?.telegram?.description || error?.message || String(error);
+    const description = error?.errorMessage || error?.telegram?.description || error?.message || String(error);
+    const failureCode=typeof storyFailureCode==='function'?storyFailureCode(error):null;
     if (chatId) {
       let settings = await getStoredSettings(token, chatId).catch(() => defaultSettings());
       if (update?.message?.message_id && settings.lastMessage === update.message.message_id) {
@@ -1429,7 +1429,7 @@ export default async function handler(req, res) {
         await showFreshPanel(token, chatId, origin, { ...settings, panel: null }, `❌ Не получилось опубликовать\n\n${friendlyPublishError(description)}\n\nПроверь настройки и отправь фото или видео ещё раз.`).catch(() => {});
       }
     }
-    res.status(200).json({ ok: false, error: description });
+    res.status(200).json({ ok: false, error: description,code:failureCode,reason:friendlyPublishError(failureCode||description) });
   } finally{if(storyLease&&typeof releaseStoryLease==='function')await releaseStoryLease(storyLeaseOwner,storyLease).catch(()=>{});}
 }
 

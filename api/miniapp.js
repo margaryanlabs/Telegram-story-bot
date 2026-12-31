@@ -2,7 +2,7 @@ import {claimStoryLease,releaseStoryLease} from '../lib/vetogram-story-lease.js'
 import {privateRequestUser} from '../lib/vetogram-private-auth.js';
 import {businessConnectionReadiness} from '../lib/vetogram-business-readiness.js';
 import crypto from 'node:crypto';
-import { publishPhotoStory, publishPhotoStoryUserSession, deleteStoryUserSession, friendlyPublishError, STORY_PERIOD_SECONDS } from '../lib/story-app-publisher.js';
+import { publishPhotoStory, publishPhotoStoryUserSession, deleteStoryUserSession, friendlyPublishError, preflightUserStory, storyFailureCode, STORY_PERIOD_SECONDS } from '../lib/story-app-publisher.js';
 import {beginStoryVideoUpload,storeStoryVideoChunk,cancelStoryVideoUpload,readStoryVideoUpload} from '../lib/story-video-upload.js';
 import {validateStoryPortalLink} from '../lib/story-portal-media-area.js';
 import {
@@ -272,6 +272,7 @@ function parseStoredSettings(menu) {
       processing: url.searchParams.get('pr') === '1',
       processingAt:Number(url.searchParams.get('prt')||0),
       processingNonce:url.searchParams.get('prn')||null,
+      lastFailureNonce:url.searchParams.get('pfn')||null,lastFailureCode:url.searchParams.get('pf')||null,
       protect: url.searchParams.get('prot') === '1',
     };
   } catch {
@@ -319,6 +320,7 @@ async function saveSettings(token, chatId, baseUrl, settings) {
   if (settings.lastMessage) url.searchParams.set('lm', String(settings.lastMessage));
   if (settings.lastStory) url.searchParams.set('ls', String(settings.lastStory));
   if (settings.lastPublishNonce) url.searchParams.set('pn', String(settings.lastPublishNonce).slice(0, 120));
+  if(settings.lastFailureNonce&&settings.lastFailureCode){url.searchParams.set('pfn',settings.lastFailureNonce);url.searchParams.set('pf',settings.lastFailureCode);}
   if (settings.history?.length) url.searchParams.set('hist', encodeHistory(settings.history));
   if (settings.processing) {url.searchParams.set('pr', '1');if(settings.processingAt)url.searchParams.set('prt',String(settings.processingAt));if(settings.processingNonce)url.searchParams.set('prn',settings.processingNonce);}
   if (settings.protect) url.searchParams.set('prot', '1');
@@ -524,7 +526,8 @@ export default async function handler(req, res) {
     if(req.method==='POST'&&action==='publish_status'){
       const previous=parseStoredSettings(await tg(token,'getChatMenuButton',{chat_id:chatId}));
       const published=Boolean(body.nonce&&previous.lastPublishNonce===body.nonce&&previous.lastStory);
-      return res.status(200).json({ok:true,published,storyId:published?String(previous.lastStory):null,processing:!published&&previous.processing&&previous.processingNonce===body.nonce&&Date.now()-previous.processingAt<340000,state:publicState(previous)});
+      const failure=body.nonce&&previous.lastFailureNonce===body.nonce?previous.lastFailureCode:null;
+      return res.status(200).json({ok:true,published,failure,reason:failure?friendlyPublishError(failure):null,storyId:published?String(previous.lastStory):null,processing:!published&&previous.processing&&previous.processingNonce===body.nonce&&Date.now()-previous.processingAt<340000,state:publicState(previous)});
     }
     let [settings,userSessionRow] = await Promise.all([getStoredSettings(token,chatId),getViewerSession(String(chatId)).catch(error => {
       console.warn('Telegram user session lookup skipped', error?.message || String(error));
@@ -587,7 +590,14 @@ export default async function handler(req, res) {
       return;
     }
 
-    if(action==='story_options')return res.status(200).json({ok:true,state:publicState(settings)});
+    if(action==='story_options'||action==='story_preflight'){
+      let gate={checked:false,allowed:settings.userSessionConnected||settings.canStories};
+      if(settings.userSessionConnected&&userSessionRow?.session_ciphertext){
+        try{const creds=await openJson(userSessionRow.session_ciphertext,'session:'+chatId);const result=await preflightUserStory({session:creds.session,ownerId:String(chatId)});gate={checked:true,allowed:true,remaining:Number(result?.countRemains)||null};}
+        catch(error){const code=storyFailureCode(error);gate={checked:true,allowed:false,code:code||'CHECK_FAILED',reason:telegramOwnerError(error)?.error||(code?friendlyPublishError(code):'Не удалось проверить разрешение Telegram. Повтори проверку.')};console.warn('[story-preflight]',JSON.stringify({code:gate.code}));}
+      }
+      return res.status(200).json({ok:true,state:{...publicState(settings),publishGate:gate}});
+    }
     if (action === 'begin_story_video') {
       if (!settings.userSessionConnected && !settings.canStories) return res.status(409).json({ok:false,error:'Подключи аккаунт Telegram для Stories'});
       const upload=await beginStoryVideoUpload(chatId,Number(body.size),token);
@@ -722,7 +732,7 @@ export default async function handler(req, res) {
 
       try {
         let story;
-        if(mediaType==='video') imageBuffer=await readStoryVideoUpload(chatId,token,body.uploadTicket);
+        if(mediaType==='video' && canPublishBusiness && (pre.audience==='standard'||!canPublishUserSession)) imageBuffer=await readStoryVideoUpload(chatId,token,body.uploadTicket);
         // Prefer the verified owner session for explicit audiences, especially
         // contact IDs without usernames. Bot API defaults are not native UI privacy.
         if (canPublishBusiness && (pre.audience==='standard'||!canPublishUserSession)) {
@@ -746,6 +756,7 @@ export default async function handler(req, res) {
             session: decrypted.session,
             ownerId: String(chatId),
             imageBuffer,
+            ...(mediaType==='video'?{loadImageBuffer:()=>readStoryVideoUpload(chatId,token,body.uploadTicket)}:{}),
             mediaType,
             videoEdit: mediaType==='video'?body.videoEdit:undefined,
             caption,
@@ -763,7 +774,7 @@ export default async function handler(req, res) {
           ...pre,
           processing: false,
           lastStory: String(story.id),
-          lastPublishNonce: nonce,
+          lastPublishNonce: nonce,lastFailureNonce:null,lastFailureCode:null,
           lastMessage: null,
           excluded: (pre.excluded || []).filter(username => !skippedExcluded.includes(username)),
           selected: (pre.selected || []).filter(username => !skippedSelected.includes(username)),
@@ -801,14 +812,19 @@ export default async function handler(req, res) {
         });
         return;
       } catch (error) {
-        console.warn('[story-publish]',JSON.stringify({stage:'failed',mediaType}));
-        const next = { ...pre, processing: false };
+        const failureCode=typeof storyFailureCode==='function'?storyFailureCode(error):null;
+        console.warn('[story-publish]',JSON.stringify({stage:'failed',mediaType,code:failureCode||'OTHER'}));
+        const next = { ...pre, processing: false,lastFailureNonce:nonce,lastFailureCode:failureCode };
+        if(mediaType==='video')await cancelStoryVideoUpload(chatId,token,body.uploadTicket).catch(()=>{});
         await saveSettings(token, chatId, baseUrl, next).catch(() => {});
         if(storyLease){await releaseStoryLease(chatId,storyLease).catch(()=>{});storyLease=null;}
         const ownerFailure = telegramOwnerError(error);
         const description = error?.telegram?.description || error?.errorMessage || error?.message || String(error);
+        if(!ownerFailure&&failureCode&&failureCode!=='STORY_PUBLISH_RESULT_UNCERTAIN'){
+          return res.status(409).json({ok:false,code:failureCode,error:friendlyPublishError(failureCode),uncertain:false});
+        }
         res.status(ownerFailure?.status || 500).json({
-          ok: false,
+          ok: false,code:failureCode,
           error: ownerFailure?.error || friendlyPublishError(description),
           uncertain: !ownerFailure && /STORY_PUBLISH_RESULT_UNCERTAIN|timed out|timeout|ECONNRESET|ETIMEDOUT|network/i.test(description),
         });
