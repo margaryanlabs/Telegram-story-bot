@@ -812,7 +812,7 @@ export default async function handler(req, res) {
         });
         return;
       } catch (error) {
-        const failureCode=storyFailureCode(error);
+        const failureCode=typeof storyFailureCode==='function'?storyFailureCode(error):null;
         console.warn('[story-publish]',JSON.stringify({stage:'failed',mediaType,code:failureCode||'OTHER'}));
         const next = { ...pre, processing: false,lastFailureNonce:nonce,lastFailureCode:failureCode };
         if(mediaType==='video')await cancelStoryVideoUpload(chatId,token,body.uploadTicket).catch(()=>{});
@@ -820,7 +820,10 @@ export default async function handler(req, res) {
         if(storyLease){await releaseStoryLease(chatId,storyLease).catch(()=>{});storyLease=null;}
         const ownerFailure = telegramOwnerError(error);
         const description = error?.telegram?.description || error?.errorMessage || error?.message || String(error);
-        res.status(ownerFailure?.status || (failureCode&&failureCode!=='STORY_PUBLISH_RESULT_UNCERTAIN'?409:500)).json({
+        if(!ownerFailure&&failureCode&&failureCode!=='STORY_PUBLISH_RESULT_UNCERTAIN'){
+          return res.status(409).json({ok:false,code:failureCode,error:friendlyPublishError(failureCode),uncertain:false});
+        }
+        res.status(ownerFailure?.status || 500).json({
           ok: false,code:failureCode,
           error: ownerFailure?.error || friendlyPublishError(failureCode||description),
           uncertain: !ownerFailure && /STORY_PUBLISH_RESULT_UNCERTAIN|timed out|timeout|ECONNRESET|ETIMEDOUT|network/i.test(description),
