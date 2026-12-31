@@ -54,12 +54,12 @@ test('Contacts audience maps to Telegram AllowContacts', async () => {
   assert.ok(result.rules[0] instanceof Api.InputPrivacyValueAllowContacts);
 });
 
-test('Contacts exclusions append Telegram DisallowUsers', async () => {
+test('Contacts exclusions take precedence over Telegram AllowContacts', async () => {
   const Api = fakeApi();
   const result = await buildPrivacyRules(fakeClient(), Api, 'contacts', [], ['alice']);
-  assert.ok(result.rules[0] instanceof Api.InputPrivacyValueAllowContacts);
-  assert.ok(result.rules[1] instanceof Api.InputPrivacyValueDisallowUsers);
-  assert.equal(result.rules[1].users.length, 1);
+  assert.ok(result.rules[0] instanceof Api.InputPrivacyValueDisallowUsers);
+  assert.ok(result.rules[1] instanceof Api.InputPrivacyValueAllowContacts);
+  assert.equal(result.rules[0].users.length, 1);
 });
 
 test('All audience maps to AllowAll and Close Friends maps to AllowCloseFriends', async () => {

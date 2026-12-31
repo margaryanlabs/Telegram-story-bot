@@ -1,5 +1,5 @@
-const CACHE='vetogram-private-shell-v3';
-const SHELL=['/private/index.html','/private/private-v3.css','/private/private-v3.js','/private/manifest.webmanifest','/private/icon.svg','/private/icon-192.png','/private/icon-512.png'];
+const CACHE='vetogram-private-shell-v4';
+const SHELL=['/private/index.html','/private/private-v3.css','/private/private-v4.js','/private/manifest.webmanifest','/private/icon.svg','/private/icon-192.png','/private/icon-512.png'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('vetogram-private-shell-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',event=>{

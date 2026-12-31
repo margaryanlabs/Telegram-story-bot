@@ -1,7 +1,7 @@
 import {claimStoryLease,releaseStoryLease} from '../lib/vetogram-story-lease.js';
 import crypto from 'node:crypto';
 const CONTROL_BUILD = '20261021-vetogram-identity-v1';
-import {publishPhotoStory,publishPhotoStoryUserSession,friendlyPublishError,storyFailureCode,publishWithBusinessFallback} from '../lib/story-app-publisher.js';
+import {publishPhotoStory,publishPhotoStoryUserSession,friendlyPublishError,storyFailureCode,publishWithBusinessFallback,assertBusinessStoryAudience} from '../lib/story-app-publisher.js';
 import {getViewerSession} from '../lib/viewer-sync-store.js';
 import {openJson} from '../lib/viewer-sync-crypto.js';
 import {
@@ -1354,12 +1354,12 @@ export default async function handler(req, res) {
         transport: pre.audience === 'standard' ? 'bot-api' : 'mtproto',
       });
 
-      const payload={mediaType:image.mediaType||'photo',caption:image.caption,audience:pre.audience,selected:pre.selected,excluded:pre.excluded,nonce:'bot:'+chatId+':'+message.message_id,protect:pre.protect};
+      const payload={mediaType:image.mediaType||'photo',caption:image.caption,audience:pre.audience,selected:pre.audience==='selected'?pre.selected:[],excluded:pre.excluded,nonce:'bot:'+chatId+':'+message.message_id,protect:pre.protect};
       const session=canUserSession?(await openJson(sessionRow.session_ciphertext,'session:'+chatId)).session:null;
-      const publishBusiness=async()=>publishPhotoStory({...payload,imageBuffer:await downloadTelegramFile(token,image.fileId),token,businessConnectionId:connectionId,ownerId:String(chatId),verificationSession:session});
+      const publishBusiness=async()=>{assertBusinessStoryAudience(payload.audience,payload.selected,payload.excluded);return publishPhotoStory({...payload,imageBuffer:await downloadTelegramFile(token,image.fileId),token,businessConnectionId:connectionId,ownerId:String(chatId),verificationSession:session});};
       const story=canUserSession
         ? await publishWithBusinessFallback({
-          businessVerified:canBusiness,audience:pre.audience,
+          businessVerified:canBusiness,audience:payload.audience,selected:payload.selected,excluded:payload.excluded,
           publishPersonal:async()=>publishPhotoStoryUserSession({...payload,loadImageBuffer:()=>downloadTelegramFile(token,image.fileId),session,ownerId:String(chatId)}),
           publishBusiness,
         })

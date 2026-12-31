@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assertStorySlot,storyFailureCode,friendlyPublishError,publishWithBusinessFallback} from '../lib/story-app-publisher.js';
+import {assertStorySlot,storyFailureCode,friendlyPublishError,publishWithBusinessFallback,businessStoryAudienceAllowed,assertBusinessStoryAudience,storyMatchesExactPrivacy,publishPhotoStory} from '../lib/story-app-publisher.js';
 import {voiceMetadata} from '../lib/vetogram-voice-meta.js';
 import {readFileSync} from 'node:fs';
 test('story preflight fails before upload when the account cannot post',async()=>{
@@ -24,7 +24,7 @@ test('actual waveform decoded from packed bytes; missing waveform remains absent
 test('editor uses actual media preview, range trim and visible permission retry',()=>{
  const html=readFileSync('public/private/index.html','utf8');
  for(const id of ['story-preview-play','trim-start','trim-end','audience-panel','story-recheck','story-progress'])assert.match(html,new RegExp('id="'+id+'"'));
- const js=readFileSync('public/private/private-v3.js','utf8');
+ const js=readFileSync('public/private/private-v4.js','utf8');
  assert.match(js,/setFilterThumbnails/);assert.match(js,/voiceWaveform/);assert.match(js,/voiceAudio\.play/);assert.match(js,/storyChecking/);
 });
 
@@ -32,9 +32,9 @@ test('only definitive personal Premium denial before upload activates verified b
   class CanSendStory{constructor(opts){this.peer=opts.peer;}}
   const personal=()=>assertStorySlot({invoke:async()=>{throw Object.assign(Error('premium account is required'),{errorMessage:'PREMIUM_ACCOUNT_REQUIRED'});}}, {stories:{CanSendStory}}, {});
   let calls=0;
-  const receipt={id:23,transport:'mtproto',privacyVerified:true,verifiedAudience:'contacts'};
+  const receipt={id:23,transport:'mtproto',privacyVerified:true,verifiedAudience:'all'};
   const business=async()=>{calls++;return receipt;};
-  assert.equal(await publishWithBusinessFallback({publishPersonal:personal,publishBusiness:business,businessVerified:true,audience:'contacts'}),receipt);
+  assert.equal(await publishWithBusinessFallback({publishPersonal:personal,publishBusiness:business,businessVerified:true,audience:'all'}),receipt);
   assert.equal(calls,1);
   // Never broaden privacy, send twice, or activate on stale/unverified rights.
   for(const [audience,businessVerified] of [['standard',true],['contacts',false],['contacts','true']]){
@@ -51,7 +51,7 @@ test('an explicit rejection by both Telegram routes is not a successful publish 
   class CanSendStory{}
   const personal=()=>assertStorySlot({invoke:async()=>{throw Error('PREMIUM_ACCOUNT_REQUIRED');}},{stories:{CanSendStory}},{});
   let businessCalls=0;
-  await assert.rejects(publishWithBusinessFallback({publishPersonal:personal,publishBusiness:async()=>{businessCalls++;throw Error('PREMIUM_ACCOUNT_REQUIRED');},businessVerified:true,audience:'selected'}),/STORY_BUSINESS_PREMIUM_REQUIRED/);
+  await assert.rejects(publishWithBusinessFallback({publishPersonal:personal,publishBusiness:async()=>{businessCalls++;throw Error('PREMIUM_ACCOUNT_REQUIRED');},businessVerified:true,audience:'all'}),/STORY_BUSINESS_PREMIUM_REQUIRED/);
   assert.equal(businessCalls,1);
   assert.equal(storyFailureCode(Error('STORY_BUSINESS_PREMIUM_REQUIRED')),'STORY_BUSINESS_PREMIUM_REQUIRED');
   assert.match(friendlyPublishError('STORY_BUSINESS_PREMIUM_REQUIRED'),/бизнес-бота/);
@@ -71,4 +71,34 @@ test('business route checks live ownership and rights, exact receipt and audienc
  assert.match(bot,/businessVerified:canBusiness/);
  assert.match(app,/verificationSession:decrypted.session/);
  assert.match(bot,/verificationSession:session/);
+});
+
+test('production regression: a forced public story is never accepted as contacts-only',()=>{
+ const expected=[{className:'InputPrivacyValueAllowContacts'}];
+ const telegram={public:true,contacts:false,selectedContacts:false,closeFriends:false,privacy:[{className:'PrivacyValueAllowAll'}]};
+ assert.equal(storyMatchesExactPrivacy(telegram,'contacts',expected),false);
+ assert.equal(businessStoryAudienceAllowed('contacts',[],[]),false);
+ assert.equal(businessStoryAudienceAllowed('all',[],[]),true);
+});
+test('restricted business fallback and direct business publisher are blocked before media or network',async()=>{
+ class CanSendStory{}
+ const personal=()=>assertStorySlot({invoke:async()=>{throw Error('PREMIUM_ACCOUNT_REQUIRED');}},{stories:{CanSendStory}},{});
+ let businessCalls=0;
+ for(const [audience,selected,excluded] of [['contacts',[],[]],['close',[],[]],['selected',['alice'],[]],['all',[],['alice']]]){
+  assert.throws(()=>assertBusinessStoryAudience(audience,selected,excluded),/STORY_BUSINESS_PUBLIC_ONLY/);
+  await assert.rejects(publishWithBusinessFallback({publishPersonal:personal,publishBusiness:async()=>{businessCalls++;},businessVerified:true,audience,selected,excluded}),/STORY_BUSINESS_PUBLIC_ONLY/);
+  await assert.rejects(publishPhotoStory({token:'fixture',businessConnectionId:'fixture',audience,selected,excluded,imageBuffer:Buffer.alloc(0)}),/STORY_BUSINESS_PUBLIC_ONLY/);
+ }
+ assert.equal(businessCalls,0);
+ assert.match(friendlyPublishError('STORY_BUSINESS_PUBLIC_ONLY'),/Файл не отправлен/);
+});
+test('PWA preserves explicit selection and does not upload restricted business media',()=>{
+ const js=readFileSync('public/private/private-v4.js','utf8');
+ assert.match(js,/businessAudienceBlocked/);
+ assert.match(js,/businessPublicOnly===true/);
+ assert.match(js,/История будет публичной/);
+ const server=readFileSync('api/miniapp.js','utf8');
+ assert.match(server,/businessPublicOnly:true/);
+ const bot=readFileSync('api/webhook-v7.js','utf8');
+ assert.ok(bot.indexOf('assertBusinessStoryAudience(payload.audience,payload.selected,payload.excluded)')<bot.indexOf('imageBuffer:await downloadTelegramFile(token,image.fileId)'));
 });
