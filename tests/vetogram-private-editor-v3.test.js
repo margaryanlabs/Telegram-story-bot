@@ -24,7 +24,7 @@ test('actual waveform decoded from packed bytes; missing waveform remains absent
 test('editor uses actual media preview, range trim and visible permission retry',()=>{
  const html=readFileSync('public/private/index.html','utf8');
  for(const id of ['story-preview-play','trim-start','trim-end','audience-panel','story-recheck','story-progress'])assert.match(html,new RegExp('id="'+id+'"'));
- const js=readFileSync('public/private/private-v4.js','utf8');
+ const js=readFileSync('public/private/private-v5.js','utf8');
  assert.match(js,/setFilterThumbnails/);assert.match(js,/voiceWaveform/);assert.match(js,/voiceAudio\.play/);assert.match(js,/storyChecking/);
 });
 
@@ -92,13 +92,33 @@ test('restricted business fallback and direct business publisher are blocked bef
  assert.equal(businessCalls,0);
  assert.match(friendlyPublishError('STORY_BUSINESS_PUBLIC_ONLY'),/Файл не отправлен/);
 });
-test('PWA preserves explicit selection and does not upload restricted business media',()=>{
- const js=readFileSync('public/private/private-v4.js','utf8');
- assert.match(js,/businessAudienceBlocked/);
+test('public-only PWA exposes a clearly public submit action and does not send restricted rules to business',()=>{
+ const js=readFileSync('public/private/private-v5.js','utf8');
  assert.match(js,/businessPublicOnly===true/);
+ assert.match(js,/Опубликовать публично/);
  assert.match(js,/История будет публичной/);
+ assert.match(js,/publicOnly\?'all'/);
+ assert.match(js,/publicBusinessConfirmed:publicOnly/);
+ assert.ok(js.indexOf('if(!confirm(')<js.indexOf("const upload=await request('miniapp',{action:'begin_story_video'"));
  const server=readFileSync('api/miniapp.js','utf8');
  assert.match(server,/businessPublicOnly:true/);
+ assert.match(server,/body.privatePwa===true&&body.publicBusinessConfirmed===true&&businessStoryAudienceAllowed/);
+ assert.match(server,/verificationSession:canPublishUserSession/);
  const bot=readFileSync('api/webhook-v7.js','utf8');
  assert.ok(bot.indexOf('assertBusinessStoryAudience(payload.audience,payload.selected,payload.excluded)')<bot.indexOf('imageBuffer:await downloadTelegramFile(token,image.fileId)'));
+});
+test('bot public opt-in changes only story selection and takes direct business route on a public send',()=>{
+ const source=readFileSync('api/webhook-v7.js','utf8');
+ const fn=source.slice(source.indexOf('function publicStorySettings('),source.indexOf('const PUBLIC_STORY_MODE_TEXT='));
+ const optIn=new Function(fn+';return publicStorySettings;')();
+ const prior={audience:'contacts',excluded:['alice'],selected:['bob'],protect:true,bc:'fixture',lastStory:'12',other:'keep'};
+ const next=optIn(prior);
+ assert.deepEqual(next,{...prior,audience:'all',selected:[],excluded:[],picking:'',pickerMessage:null});
+ assert.deepEqual(prior.excluded,['alice']);
+ assert.match(source,/command==='\/public'/);
+ assert.match(source,/action==='pub:all'/);
+ assert.match(source,/directPublicBusiness=canBusiness&&businessStoryAudienceAllowed/);
+ const wrapper=readFileSync('api/webhook-v8.js','utf8');
+ assert.match(wrapper,/resultPayload.publicStory===true/);
+ assert.match(wrapper,/Измени аудиторию|измени аудиторию/);
 });

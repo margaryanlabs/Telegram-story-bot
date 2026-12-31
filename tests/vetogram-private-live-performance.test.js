@@ -26,5 +26,5 @@ test('bounded avatar batch returns only supplied authorized entities and safe JP
 });
 test('new PWA version bypasses old service worker shell and exposes install',()=>{
  const html=readFileSync('public/private/index.html','utf8'),sw=readFileSync('public/private/sw.js','utf8');
- assert.match(html,/id="install-top"/);assert.match(html,/private-v4\.js/);assert.match(sw,/shell-v4/);assert.match(sw,/private-v4\.js/);assert.doesNotMatch(sw,/[\x27"]\/api\//);
+ assert.match(html,/id="install-top"/);assert.match(html,/private-v5\.js/);assert.match(sw,/shell-v5/);assert.match(sw,/private-v5\.js/);assert.doesNotMatch(sw,/[\x27"]\/api\//);
 });
