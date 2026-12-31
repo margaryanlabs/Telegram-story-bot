@@ -825,7 +825,7 @@ export default async function handler(req, res) {
         }
         res.status(ownerFailure?.status || 500).json({
           ok: false,code:failureCode,
-          error: ownerFailure?.error || friendlyPublishError(failureCode||description),
+          error: ownerFailure?.error || friendlyPublishError(description),
           uncertain: !ownerFailure && /STORY_PUBLISH_RESULT_UNCERTAIN|timed out|timeout|ECONNRESET|ETIMEDOUT|network/i.test(description),
         });
         return;
