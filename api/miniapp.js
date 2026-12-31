@@ -1,3 +1,4 @@
+import {claimStoryLease,releaseStoryLease} from '../lib/vetogram-story-lease.js';
 import {privateRequestUser} from '../lib/vetogram-private-auth.js';
 import {businessConnectionReadiness} from '../lib/vetogram-business-readiness.js';
 import crypto from 'node:crypto';
@@ -30,6 +31,7 @@ async function tg(token, method, body = {}) {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+    signal:AbortSignal.timeout(15000),
   });
   let data;
   try { data = await response.json(); } catch { data = null; }
@@ -268,6 +270,8 @@ function parseStoredSettings(menu) {
       lastPublishNonce: url.searchParams.get('pn') || null,
       history: decodeHistory(url.searchParams.get('hist')),
       processing: url.searchParams.get('pr') === '1',
+      processingAt:Number(url.searchParams.get('prt')||0),
+      processingNonce:url.searchParams.get('prn')||null,
       protect: url.searchParams.get('prot') === '1',
     };
   } catch {
@@ -316,14 +320,14 @@ async function saveSettings(token, chatId, baseUrl, settings) {
   if (settings.lastStory) url.searchParams.set('ls', String(settings.lastStory));
   if (settings.lastPublishNonce) url.searchParams.set('pn', String(settings.lastPublishNonce).slice(0, 120));
   if (settings.history?.length) url.searchParams.set('hist', encodeHistory(settings.history));
-  if (settings.processing) url.searchParams.set('pr', '1');
+  if (settings.processing) {url.searchParams.set('pr', '1');if(settings.processingAt)url.searchParams.set('prt',String(settings.processingAt));if(settings.processingNonce)url.searchParams.set('prn',settings.processingNonce);}
   if (settings.protect) url.searchParams.set('prot', '1');
 
   await tg(token, 'setChatMenuButton', {
     chat_id: chatId,
     menu_button: {
       type: 'web_app',
-      text: '🚀 Старт',
+      text: 'VETOGRAM',
       web_app: { url: url.toString() },
     },
   });
@@ -405,7 +409,7 @@ function publicState(settings, extra = {}) {
     lastStory: settings.lastStory || null,
     history,
     analytics: analyticsFromHistory(history),
-    processing: Boolean(settings.processing),
+    processing: Boolean(settings.processing&&settings.processingAt&&Date.now()-settings.processingAt<340000),
     readPermission: Boolean(settings.canReadMessages),
     businessPermissions: {
       connected: businessConnected,
@@ -510,12 +514,22 @@ export default async function handler(req, res) {
   const chatId = user.id;
   const baseUrl = productionBaseUrl(req);
 
+  let storyLease=null;
   try {
-    let settings = await getStoredSettings(token, chatId);
-    const userSessionRow = await getViewerSession(String(chatId)).catch(error => {
+    const body=req.method==='POST'?(typeof req.body==='string'?JSON.parse(req.body||'{}'):req.body||{}):{};
+    const action=String(body.action||'');
+    // Signed upload tickets bind every chunk to the authenticated owner. No Telegram/menu round trip for chunks.
+    if(req.method==='POST'&&action==='story_video_chunk'){await storeStoryVideoChunk(chatId,token,body);return res.status(200).json({ok:true});}
+    if(req.method==='POST'&&action==='cancel_story_video'){await cancelStoryVideoUpload(chatId,token,body.uploadTicket);return res.status(200).json({ok:true});}
+    if(req.method==='POST'&&action==='publish_status'){
+      const previous=parseStoredSettings(await tg(token,'getChatMenuButton',{chat_id:chatId}));
+      const published=Boolean(body.nonce&&previous.lastPublishNonce===body.nonce&&previous.lastStory);
+      return res.status(200).json({ok:true,published,storyId:published?String(previous.lastStory):null,processing:!published&&previous.processing&&previous.processingNonce===body.nonce&&Date.now()-previous.processingAt<340000,state:publicState(previous)});
+    }
+    let [settings,userSessionRow] = await Promise.all([getStoredSettings(token,chatId),getViewerSession(String(chatId)).catch(error => {
       console.warn('Telegram user session lookup skipped', error?.message || String(error));
       return null;
-    });
+    })]);
     settings = {
       ...settings,
       userSessionConnected: userSessionRow?.status === 'active' &&
@@ -573,9 +587,7 @@ export default async function handler(req, res) {
       return;
     }
 
-    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
-    const action = String(body.action || '');
-
+    if(action==='story_options')return res.status(200).json({ok:true,state:publicState(settings)});
     if (action === 'begin_story_video') {
       if (!settings.userSessionConnected && !settings.canStories) return res.status(409).json({ok:false,error:'Подключи аккаунт Telegram для Stories'});
       const upload=await beginStoryVideoUpload(chatId,Number(body.size),token);
@@ -633,15 +645,21 @@ export default async function handler(req, res) {
         res.status(409).json({ ok: false, error: 'Подключи Telegram по QR/номеру или включи управление Stories через Telegram Business' });
         return;
       }
+      if(body.privatePwa===true){
+        const audience=String(body.confirmedAudience||''),selected=body.confirmedSelected,excluded=body.confirmedExcluded;
+        const validList=v=>Array.isArray(v)&&v.length<=MAX_SAVED_USERS&&v.every(x=>typeof x==='string'&&/^[a-zA-Z0-9_]{1,80}$/.test(x))&&new Set(v).size===v.length;
+        if(!['all','contacts','close','selected'].includes(audience)||!validList(selected)||!validList(excluded)||typeof body.confirmedProtect!=='boolean'||(audience==='selected'?!selected.length||excluded.length:selected.length)||(!['all','contacts'].includes(audience)&&excluded.length))return res.status(400).json({ok:false,error:'Проверь выбранную аудиторию и исключения. Настройки не изменены.'});
+        settings={...settings,audience,selected,excluded,protect:body.confirmedProtect,picking:''};
+      }
       if(settings.audience==='standard'&&!body.portalLink)return res.status(409).json({ok:false,error:'Выбери явную аудиторию. Настройки Telegram автоматически не импортируются.'});
       if (settings.picking) return res.status(409).json({ok:false,error:'Заверши выбор аудитории в боте.'});
       if(body.confirmedProtect!==undefined && Boolean(body.confirmedProtect)!==Boolean(settings.protect))return res.status(409).json({ok:false,error:'Настройка защиты изменилась. Проверь её перед публикацией.'});
       if(body.confirmedAudience && (body.confirmedAudience!==settings.audience || JSON.stringify(body.confirmedSelected||[])!==JSON.stringify(settings.selected||[]) || JSON.stringify(body.confirmedExcluded||[])!==JSON.stringify(settings.excluded||[])))
         return res.status(409).json({ok:false,error:'Аудитория изменилась. Проверь её перед публикацией.'});
-      if (settings.processing) {
-        res.status(409).json({ ok: false, error: 'Предыдущая Story ещё обрабатывается' });
-        return;
+      if(settings.processing&&settings.processingAt&&Date.now()-settings.processingAt<340000){
+        return res.status(409).json({ok:false,error:'Предыдущая Story ещё обрабатывается. Проверь результат в Telegram через несколько минут.',uncertain:true});
       }
+      if(settings.processing&&settings.processingNonce&&settings.processingNonce===body.nonce)return res.status(409).json({ok:false,error:'Предыдущая отправка не подтверждена. Проверь Stories в Telegram прежде чем выбрать файл заново.',uncertain:true});
       if (settings.audience === 'selected' && !settings.selected?.length) {
         res.status(409).json({ ok: false, error: 'Добавь хотя бы одного пользователя в «Только выбранные»' });
         return;
@@ -695,8 +713,12 @@ export default async function handler(req, res) {
         return;
       }
 
-      const pre = { ...settings, processing: true };
+      if(String(process.env.VETO_STORAGE_PROVIDER||'').toLowerCase()==='neon'){
+        const lease=crypto.randomUUID();if(!await claimStoryLease(chatId,lease))return res.status(409).json({ok:false,error:'Другая операция Telegram ещё выполняется. Подожди немного.',uncertain:true});storyLease=lease;
+      }
+      const pre = { ...settings, processing: true, processingAt:Date.now(),processingNonce:nonce };
       await saveSettings(token, chatId, baseUrl, pre);
+      console.log('[story-publish]',JSON.stringify({stage:'accepted',mediaType,source:body.privatePwa?'pwa':'miniapp'}));
 
       try {
         let story;
@@ -747,7 +769,8 @@ export default async function handler(req, res) {
           selected: (pre.selected || []).filter(username => !skippedSelected.includes(username)),
         };
         next.history = appendHistory(next, story);
-        await saveSettings(token, chatId, baseUrl, next);
+        await saveSettings(token, chatId, baseUrl, next).catch(()=>console.warn('[story-publish] confirmed_menu_save_failed'));
+        console.log('[story-publish]',JSON.stringify({stage:'verified',mediaType}));
 
         const postedAt = new Date();
         const watchHours = Math.max(48, Number(process.env.VIEWER_WATCH_HOURS || 72));
@@ -765,6 +788,7 @@ export default async function handler(req, res) {
           console.warn('Mini App Viewer Sync story tracking skipped', error?.message || error);
         });
 
+        if(storyLease){await releaseStoryLease(chatId,storyLease).catch(()=>{});storyLease=null;}
         res.status(200).json({
           ok: true,
           published: true,
@@ -777,8 +801,10 @@ export default async function handler(req, res) {
         });
         return;
       } catch (error) {
+        console.warn('[story-publish]',JSON.stringify({stage:'failed',mediaType}));
         const next = { ...pre, processing: false };
         await saveSettings(token, chatId, baseUrl, next).catch(() => {});
+        if(storyLease){await releaseStoryLease(chatId,storyLease).catch(()=>{});storyLease=null;}
         const ownerFailure = telegramOwnerError(error);
         const description = error?.telegram?.description || error?.errorMessage || error?.message || String(error);
         res.status(ownerFailure?.status || 500).json({
@@ -921,6 +947,7 @@ export default async function handler(req, res) {
       ok: false,
       error: error?.telegram?.description || error?.message || 'Unexpected error',
     });
-  }
+  } finally {if(storyLease&&typeof releaseStoryLease==='function')await releaseStoryLease(chatId,storyLease).catch(()=>{});
 }
 
+}
