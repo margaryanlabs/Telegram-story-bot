@@ -156,9 +156,18 @@ export default async function handler(req,res) {
       // AyuGram-style Ghost View: fetching media is separate from marking
       // stories read or incrementing views. Never emit either write RPC here.
       // Reactions/replies are not implemented: those can reveal the viewer.
-      const file = await downloadContactStory(client,story,user,action==='media_info'?{info:true}:action==='media_chunk'?{chunk:body.offset}:{});
+      if(action==='media_info'||action==='media_chunk'){
+        const part=await downloadContactStory(client,story,user,action==='media_info'?{info:true}:{chunk:body.offset});
+        if(!part)return respond(res,404,{error:'История удалена или недоступна.'});
+        if(action==='media_info')return respond(res,200,{mime:part.mime,size:part.size,poster:part.poster});
+        res.setHeader('X-Veto-Story-Mode','ghost-no-receipt');
+        res.setHeader('Content-Type',part.mime);
+        res.setHeader('Content-Disposition','inline');
+        res.setHeader('Content-Length',String(part.buffer.length));
+        return res.status(200).end(part.buffer);
+      }
+      const file = await downloadContactStory(client,story,user);
       if (!file) return respond(res,404,{error:'История удалена или недоступна.'});
-      if(action==='media_info')return respond(res,200,{mime:file.mime,size:file.size,poster:file.poster});
       // UI requires an explicit no-receipt mode header before rendering media.
       // This is our RPC policy, not a guarantee about other Telegram clients.
       res.setHeader('X-Veto-Story-Mode','ghost-no-receipt');

@@ -311,7 +311,7 @@ async function clearReplyKeyboard(token, chatId) {
 }
 
 function homeText(settings) {
-  const firstRun = 'VETOGRAM Private\n\nВыбери аудиторию и отправь фото или видео сюда — история публикуется прямо из чата.\n\nАудитория: '+audienceLabel(settings.audience,settings.selected)+(settings.excluded?.length?'\nИсключено: '+settings.excluded.length:'')+'\n\nПриложение открывается отдельно. Для первого подключения используй номер или QR; для архива удалений — Anti-Delete.';
+  const firstRun = 'VETOGRAM Private\n\nВыбери аудиторию и отправь фото или видео сюда — история публикуется прямо из чата.\n\nАудитория: '+audienceLabel(settings.audience,settings.selected)+(settings.excluded?.length?'\nИсключено: '+settings.excluded.length:'')+'\n\nПриложение открывается отдельно. Для входа по номеру или QR Telegram Business не нужен.\nAnti-Delete — для автоматического получения новых сообщений из выбранных чатов. Ранее удалённые сообщения восстановить нельзя.';
 
   if (!settings.bc) return firstRun;
 
