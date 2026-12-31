@@ -1382,7 +1382,7 @@ export default async function handler(req, res) {
         audience: pre.audience,
         selected_count: pre.selected?.length || 0,
         excluded_count: pre.excluded?.length || 0,
-        transport: pre.audience === 'standard' ? 'bot-api' : 'mtproto',
+        transport: pre.audience === 'standard'||(canBusiness&&ownerPublicStoryMode(chatId)&&image.mediaType==='video') ? 'bot-api' : 'mtproto',
         owner_public_mode:ownerPublicStoryMode(chatId),
       });
 

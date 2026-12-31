@@ -50,3 +50,29 @@ test('real 720x1280 HEVC story retains AAC audio, preserves duration, is a valid
   assert.match(String(metadata.stderr),/Audio: aac/);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('public owner video uses one Bot API upload, checks owner and requires a receipt',async t=>{
+ const {publishPhotoStory}=await import('../lib/story-app-publisher.js');
+ const key='VETOGRAM_PUBLIC_STORY_OWNER_IDS',old=process.env[key];
+ process.env[key]='123';
+ const dir=await mkdtemp(join(tmpdir(),'story-route-'));
+ t.after(async()=>{if(old===undefined)delete process.env[key];else process.env[key]=old;await rm(dir,{recursive:true,force:true});});
+ const src=join(dir,'source.mp4');
+ await run(ffmpeg.path,['-loglevel','error','-f','lavfi','-i','color=size=320x480:rate=30','-t','1','-c:v','libx264','-y',src]);
+ const args={token:'fixture',businessConnectionId:'connection',ownerId:'123',mediaType:'video',audience:'all',protect:true,imageBuffer:await readFile(src)};
+ let owner=124,posts=0;
+ t.mock.method(globalThis,'fetch',async(url,opts)=>{
+   if(url.endsWith('/getBusinessConnection'))return Response.json({ok:true,result:{id:'connection',user:{id:owner},is_enabled:true,rights:{can_manage_stories:true}}});
+   assert.ok(url.endsWith('/postStory'));posts++;
+   assert.equal(opts.body.get('protect_content'),'true');
+   assert.equal(opts.body.get('story').type,'video/mp4');
+   assert.equal(JSON.parse(opts.body.get('content')).type,'video');
+   return Response.json({ok:true,result:{chat:{id:123},id:posts===1?77:null}});
+ });
+ await assert.rejects(publishPhotoStory(args),/BUSINESS_CONNECTION_INVALID/);
+ assert.equal(posts,0);
+ owner=123;
+ assert.deepEqual(await publishPhotoStory(args),{id:77,transport:'bot-api'});
+ await assert.rejects(publishPhotoStory(args),/STORY_PUBLISH_RESULT_UNCERTAIN/);
+ assert.equal(posts,2);
+});
