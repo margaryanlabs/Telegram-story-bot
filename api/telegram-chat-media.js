@@ -72,8 +72,11 @@ export default async function handler(req,res){
   catch { return deny(res,400,'Некорректный запрос'); }
   const chatId=String(body.chatId||''),action=String(body.action||'');
   const batch=action==='avatars';
+  const previews=action==='previews';
+  const messageIds=previews&&Array.isArray(body.messageIds)?[...new Set(body.messageIds)]:[];
+  if(previews&&(!messageIds.length||messageIds.length>6||messageIds.some(n=>!Number.isSafeInteger(n)||n<1||n>2147483647)))return deny(res,400,'Некорректные сообщения');
   const ids=batch&&Array.isArray(body.chatIds)?[...new Set(body.chatIds.map(String))]:[];
-  if(batch?(!ids.length||ids.length>10||ids.some(id=>!validId(id))):(!validId(chatId)||!['avatar','photo','attachment'].includes(action)))
+  if(batch?(!ids.length||ids.length>10||ids.some(id=>!validId(id))):(!validId(chatId)||!previews&&!['avatar','photo','attachment'].includes(action)))
     return deny(res,400,'Некорректное фото или чат');
   const userId=String(owner.id);
   try{
@@ -100,6 +103,21 @@ export default async function handler(req,res){
         dialog=dialogs.find(d=>safeId(d?.id)===chatId);
       }
       if(!dialog)return null;
+      if(previews){
+        const messages=await client.getMessages(dialog.entity,{ids:messageIds});
+        const photos={};
+        for(let i=0;i<messages.length;i+=3)await Promise.all(messages.slice(i,i+3).map(async m=>{
+          if(!m||!messageIds.includes(m.id)||m.media?.ttlSeconds||m.media?.spoiler)return;
+          const sizes=(m.photo||m.media?.photo)?.sizes||[];
+          const thumb=sizes.filter(s=>s.className==='PhotoSize'&&s.size>0&&s.size<=150000&&Math.max(s.w,s.h)<=800).sort((a,b)=>b.w-a.w)[0];
+          if(!thumb)return;
+          try{
+            const bytes=Buffer.from(await client.downloadMedia(m,{thumb:thumb.type})||[]);
+            if(bytes.length<=150000&&bytes[0]===255&&bytes[1]===216)photos[m.id]='data:image/jpeg;base64,'+bytes.toString('base64');
+          }catch{}
+        }));
+        return {photos};
+      }
       if(action==='attachment')return getAttachment(client,dialog,body.messageId);
       const raw=action==='avatar'
         ? await getAvatar(client,dialog)
@@ -108,6 +126,7 @@ export default async function handler(req,res){
       const bytes=Buffer.isBuffer(raw)?raw:raw instanceof Uint8Array?Buffer.from(raw):null;
       return bytes&&bytes.length>0&&bytes.length<=max?{buffer:bytes,mime:'image/jpeg'}:null;
     });
+    if(previews&&result)return res.status(200).json({ok:true,photos:result.photos});
     if(batch&&result)return res.status(200).json({ok:true,avatars:result.avatars});
     if(!result)return deny(res,404,'Вложение недоступно или превышает лимит 4 МБ');
     res.setHeader('Content-Type',result.mime);

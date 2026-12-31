@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assertStorySlot,storyFailureCode,friendlyPublishError,publishWithBusinessFallback,businessStoryAudienceAllowed,assertBusinessStoryAudience,storyMatchesExactPrivacy,publishPhotoStory} from '../lib/story-app-publisher.js';
+import {assertStorySlot,storyFailureCode,friendlyPublishError,publishWithBusinessFallback,businessStoryAudienceAllowed,assertBusinessStoryAudience,storyMatchesExactPrivacy,publishPhotoStory,ownerPublicStoryMode,applyOwnerPublicStoryMode} from '../lib/story-app-publisher.js';
 import {voiceMetadata} from '../lib/vetogram-voice-meta.js';
 import {readFileSync} from 'node:fs';
 test('story preflight fails before upload when the account cannot post',async()=>{
@@ -121,4 +121,31 @@ test('bot public opt-in changes only story selection and takes direct business r
  const wrapper=readFileSync('api/webhook-v8.js','utf8');
  assert.match(wrapper,/resultPayload.publicStory===true/);
  assert.match(wrapper,/Измени аудиторию|измени аудиторию/);
+});
+
+test('standing public consent is scoped to exact configured authenticated owner IDs',()=>{
+ const stale={audience:'contacts',selected:['bob'],excluded:['alice'],picking:'exclude',pickerMessage:5,protect:true,bc:'fixture',lastStory:'12',processing:true,history:[{id:'12'}]};
+ assert.equal(ownerPublicStoryMode('123','123, 456;789'),true);
+ assert.equal(ownerPublicStoryMode('12','123'),false);
+ assert.equal(ownerPublicStoryMode('123',''),false);
+ assert.equal(ownerPublicStoryMode('123/456','123/456'),false);
+ assert.equal(applyOwnerPublicStoryMode(stale,'124','123'),stale);
+ const effective=applyOwnerPublicStoryMode(stale,'123','123');
+ assert.deepEqual(effective,{...stale,audience:'all',selected:[],excluded:[],picking:'',pickerMessage:null,ownerPublicStoryMode:true});
+ assert.equal(businessStoryAudienceAllowed(effective.audience,effective.selected,effective.excluded),true);
+ assert.deepEqual(stale.excluded,['alice']);
+ assert.equal(stale.audience,'contacts');
+});
+test('bot and PWA normalize old audience inputs before attempting the verified business send',()=>{
+ const bot=readFileSync('api/webhook-v7.js','utf8'),app=readFileSync('api/miniapp.js','utf8');
+ const reader=bot.slice(bot.indexOf('async function getStoredSettings('),bot.indexOf('async function saveSettings('));
+ assert.match(reader,/return applyOwnerPublicStoryMode/);
+ assert.match(bot,/ownerPublicStoryMode\(chatId\)&&\(action.startsWith/);
+ assert.match(bot,/directPublicBusiness=canBusiness&&businessStoryAudienceAllowed/);
+ const options=app.slice(app.indexOf("if(action==='story_options'"),app.indexOf("if (action === 'begin_story_video')"));
+ assert.ok(options.indexOf('if(ownerPublicStoryMode(chatId))')<options.indexOf('await preflightUserStory'));
+ const send=app.slice(app.indexOf("} else if (action === 'publish_story')"));
+ assert.ok(send.indexOf('settings=applyOwnerPublicStoryMode(settings,chatId)')<send.indexOf("if(settings.audience==='standard'"));
+ assert.match(send,/directBusiness=canPublishBusiness&&[^;]+ownerPublicStoryMode\(chatId\)/);
+ assert.match(app,/const chatId = user.id/);
 });

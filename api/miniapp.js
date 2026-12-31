@@ -2,7 +2,7 @@ import {claimStoryLease,releaseStoryLease} from '../lib/vetogram-story-lease.js'
 import {privateRequestUser} from '../lib/vetogram-private-auth.js';
 import {businessConnectionReadiness} from '../lib/vetogram-business-readiness.js';
 import crypto from 'node:crypto';
-import { publishPhotoStory, publishPhotoStoryUserSession, deleteStoryUserSession, friendlyPublishError, preflightUserStory, storyFailureCode, publishWithBusinessFallback, assertBusinessStoryAudience, businessStoryAudienceAllowed, STORY_PERIOD_SECONDS } from '../lib/story-app-publisher.js';
+import { publishPhotoStory, publishPhotoStoryUserSession, deleteStoryUserSession, friendlyPublishError, preflightUserStory, storyFailureCode, publishWithBusinessFallback, assertBusinessStoryAudience, businessStoryAudienceAllowed, ownerPublicStoryMode, applyOwnerPublicStoryMode, STORY_PERIOD_SECONDS } from '../lib/story-app-publisher.js';
 import {beginStoryVideoUpload,storeStoryVideoChunk,cancelStoryVideoUpload,readStoryVideoUpload} from '../lib/story-video-upload.js';
 import {validateStoryPortalLink} from '../lib/story-portal-media-area.js';
 import {
@@ -290,21 +290,22 @@ async function getStoredSettings(token, chatId) {
   try {
     const durable = await getBusinessConnectionState(chatId);
     if (durable) {
-      return {
+      return applyOwnerPublicStoryMode({
         ...menuSettings,
         bc: durable.isEnabled ? durable.businessConnectionId : null,
         canStories: durable.isEnabled && durable.canManageStories,
         canReadMessages: durable.isEnabled && durable.canReadMessages,
-      };
+      },chatId);
     }
   } catch (error) {
     console.warn('Durable Business connection read skipped', error?.message || String(error));
   }
 
-  return menuSettings;
+  return applyOwnerPublicStoryMode(menuSettings,chatId);
 }
 
 async function saveSettings(token, chatId, baseUrl, settings) {
+  settings=applyOwnerPublicStoryMode(settings,chatId);
   const url = new URL('/studio.html', baseUrl);
   if (settings.bc) {
     url.searchParams.set('bc', settings.bc);
@@ -404,6 +405,7 @@ function publicState(settings, extra = {}) {
       connected: personalConnected,
       account: settings.userSessionAccount || null,
     },
+    ownerPublicStoryMode: settings.ownerPublicStoryMode===true,
     audience: settings.audience || 'standard',
     selected: settings.selected || [],
     excluded: settings.excluded || [],
@@ -544,6 +546,7 @@ export default async function handler(req, res) {
       } : null,
     };
 
+    settings=applyOwnerPublicStoryMode(settings,chatId);
     if (req.method === 'GET') {
       const archivePromise = listStoryArchive(chatId, 100).catch(error => {
         console.warn('Mini App durable archive fallback', error?.message || error);
@@ -590,9 +593,19 @@ export default async function handler(req, res) {
       return;
     }
 
+    if(ownerPublicStoryMode(chatId)&&['audience','set_selected','set_excluded','clear_selected','clear_excluded','picker_selected','picker_exclude'].includes(action)){
+      await saveSettings(token,chatId,baseUrl,settings);
+      return res.status(200).json({ok:true,state:publicState(settings)});
+    }
     if(action==='story_options'||action==='story_preflight'){
       let gate={checked:false,allowed:settings.userSessionConnected||settings.canStories};
-      if(settings.userSessionConnected&&userSessionRow?.session_ciphertext){
+      if(ownerPublicStoryMode(chatId)){
+        const business=await refreshConnection(token,chatId,baseUrl,settings);
+        settings=applyOwnerPublicStoryMode(business.settings,chatId);
+        const verified=business.live&&business.rights&&Boolean(settings.bc);
+        gate=verified?{checked:true,allowed:true,route:'business-public-only',businessPermissionVerified:true,businessPublicOnly:true}:{checked:true,allowed:false,businessPublicOnly:true,reason:'Не удалось подтвердить разрешение бизнес-бота.'};
+        console.info('[story-preflight] owner_public_mode',JSON.stringify({verified:!!verified}));
+      }else if(settings.userSessionConnected&&userSessionRow?.session_ciphertext){
         try{const creds=await openJson(userSessionRow.session_ciphertext,'session:'+chatId);const result=await preflightUserStory({session:creds.session,ownerId:String(chatId)});gate={checked:true,allowed:true,remaining:Number(result?.countRemains)||null};}
         catch(error){
           const code=storyFailureCode(error);
@@ -677,13 +690,16 @@ export default async function handler(req, res) {
       if(body.privatePwa===true){
         const audience=String(body.confirmedAudience||''),selected=body.confirmedSelected,excluded=body.confirmedExcluded;
         const validList=v=>Array.isArray(v)&&v.length<=MAX_SAVED_USERS&&v.every(x=>typeof x==='string'&&/^[a-zA-Z0-9_]{1,80}$/.test(x))&&new Set(v).size===v.length;
-        if(!['all','contacts','close','selected'].includes(audience)||!validList(selected)||!validList(excluded)||typeof body.confirmedProtect!=='boolean'||(audience==='selected'?!selected.length||excluded.length:selected.length)||(!['all','contacts'].includes(audience)&&excluded.length))return res.status(400).json({ok:false,error:'Проверь выбранную аудиторию и исключения. Настройки не изменены.'});
+        if(typeof body.confirmedProtect!=='boolean'||(!ownerPublicStoryMode(chatId)&&(!['all','contacts','close','selected'].includes(audience)||!validList(selected)||!validList(excluded)||(audience==='selected'?!selected.length||excluded.length:selected.length)||(!['all','contacts'].includes(audience)&&excluded.length))))return res.status(400).json({ok:false,error:'Проверь выбранную аудиторию и исключения. Настройки не изменены.'});
         settings={...settings,audience,selected,excluded,protect:body.confirmedProtect,picking:''};
       }
+      // This authenticated owner explicitly opted into public stories.
+      // Old PWA or mini-app payloads may still carry the former contact list.
+      settings=applyOwnerPublicStoryMode(settings,chatId);
       if(settings.audience==='standard'&&!body.portalLink)return res.status(409).json({ok:false,error:'Выбери явную аудиторию. Настройки Telegram автоматически не импортируются.'});
       if (settings.picking) return res.status(409).json({ok:false,error:'Заверши выбор аудитории в боте.'});
       if(body.confirmedProtect!==undefined && Boolean(body.confirmedProtect)!==Boolean(settings.protect))return res.status(409).json({ok:false,error:'Настройка защиты изменилась. Проверь её перед публикацией.'});
-      if(body.confirmedAudience && (body.confirmedAudience!==settings.audience || JSON.stringify(body.confirmedSelected||[])!==JSON.stringify(settings.selected||[]) || JSON.stringify(body.confirmedExcluded||[])!==JSON.stringify(settings.excluded||[])))
+      if(!ownerPublicStoryMode(chatId)&&body.confirmedAudience && (body.confirmedAudience!==settings.audience || JSON.stringify(body.confirmedSelected||[])!==JSON.stringify(settings.selected||[]) || JSON.stringify(body.confirmedExcluded||[])!==JSON.stringify(settings.excluded||[])))
         return res.status(409).json({ok:false,error:'Аудитория изменилась. Проверь её перед публикацией.'});
       if(settings.processing&&settings.processingAt&&Date.now()-settings.processingAt<340000){
         return res.status(409).json({ok:false,error:'Предыдущая Story ещё обрабатывается. Проверь результат в Telegram через несколько минут.',uncertain:true});
@@ -754,7 +770,7 @@ export default async function handler(req, res) {
         // Explicit, confirmed public-only action can use the working business
         // publisher immediately, without retrying the rejected personal route.
         const confirmedPublicBusiness=body.privatePwa===true&&body.publicBusinessConfirmed===true&&businessStoryAudienceAllowed(pre.audience,pre.selected,pre.excluded);
-        const directBusiness=canPublishBusiness&&(pre.audience==='standard'||!canPublishUserSession||confirmedPublicBusiness);
+        const directBusiness=canPublishBusiness&&(pre.audience==='standard'||!canPublishUserSession||confirmedPublicBusiness||ownerPublicStoryMode(chatId));
         if(directBusiness&&pre.audience!=='standard')assertBusinessStoryAudience(pre.audience,pre.selected,pre.excluded);
         if(mediaType==='video' && directBusiness) imageBuffer=await readStoryVideoUpload(chatId,token,body.uploadTicket);
         // Prefer the verified owner session for explicit audiences, especially
@@ -986,7 +1002,7 @@ export default async function handler(req, res) {
       return;
     }
 
-    const refreshed = await refreshConnection(token, chatId, baseUrl, settings);
+    const refreshed = await refreshConnection(token, chatId, baseUrl, applyOwnerPublicStoryMode(settings,chatId));
     res.status(200).json({
       ok: true,
       state: publicState(refreshed.settings, {
