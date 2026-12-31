@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assertStorySlot,storyFailureCode,friendlyPublishError} from '../lib/story-app-publisher.js';
+import {assertStorySlot,storyFailureCode,friendlyPublishError,publishWithBusinessFallback} from '../lib/story-app-publisher.js';
 import {voiceMetadata} from '../lib/vetogram-voice-meta.js';
 import {readFileSync} from 'node:fs';
 test('story preflight fails before upload when the account cannot post',async()=>{
@@ -26,4 +26,49 @@ test('editor uses actual media preview, range trim and visible permission retry'
  for(const id of ['story-preview-play','trim-start','trim-end','audience-panel','story-recheck','story-progress'])assert.match(html,new RegExp('id="'+id+'"'));
  const js=readFileSync('public/private/private-v3.js','utf8');
  assert.match(js,/setFilterThumbnails/);assert.match(js,/voiceWaveform/);assert.match(js,/voiceAudio\.play/);assert.match(js,/storyChecking/);
+});
+
+test('only definitive personal Premium denial before upload activates verified business publishing',async()=>{
+  class CanSendStory{constructor(opts){this.peer=opts.peer;}}
+  const personal=()=>assertStorySlot({invoke:async()=>{throw Object.assign(Error('premium account is required'),{errorMessage:'PREMIUM_ACCOUNT_REQUIRED'});}}, {stories:{CanSendStory}}, {});
+  let calls=0;
+  const receipt={id:23,transport:'mtproto',privacyVerified:true,verifiedAudience:'contacts'};
+  const business=async()=>{calls++;return receipt;};
+  assert.equal(await publishWithBusinessFallback({publishPersonal:personal,publishBusiness:business,businessVerified:true,audience:'contacts'}),receipt);
+  assert.equal(calls,1);
+  // Never broaden privacy, send twice, or activate on stale/unverified rights.
+  for(const [audience,businessVerified] of [['standard',true],['contacts',false],['contacts','true']]){
+    await assert.rejects(publishWithBusinessFallback({publishPersonal:personal,publishBusiness:business,businessVerified,audience}),/premium account/);
+  }
+  for(const error of [Error('PREMIUM_ACCOUNT_REQUIRED'),Error('STORY_PUBLISH_RESULT_UNCERTAIN'),Error('ETIMEDOUT'),Error('STORY_PRIVACY_MISMATCH')]){
+    await assert.rejects(publishWithBusinessFallback({publishPersonal:async()=>{throw error;},publishBusiness:business,businessVerified:true,audience:'contacts'}),e=>e===error);
+  }
+  assert.equal(calls,1);
+  assert.equal(await publishWithBusinessFallback({publishPersonal:async()=>receipt,publishBusiness:business,businessVerified:true,audience:'contacts'}),receipt);
+  assert.equal(calls,1);
+});
+test('an explicit rejection by both Telegram routes is not a successful publish or an automatic retry',async()=>{
+  class CanSendStory{}
+  const personal=()=>assertStorySlot({invoke:async()=>{throw Error('PREMIUM_ACCOUNT_REQUIRED');}},{stories:{CanSendStory}},{});
+  let businessCalls=0;
+  await assert.rejects(publishWithBusinessFallback({publishPersonal:personal,publishBusiness:async()=>{businessCalls++;throw Error('PREMIUM_ACCOUNT_REQUIRED');},businessVerified:true,audience:'selected'}),/STORY_BUSINESS_PREMIUM_REQUIRED/);
+  assert.equal(businessCalls,1);
+  assert.equal(storyFailureCode(Error('STORY_BUSINESS_PREMIUM_REQUIRED')),'STORY_BUSINESS_PREMIUM_REQUIRED');
+  assert.match(friendlyPublishError('STORY_BUSINESS_PREMIUM_REQUIRED'),/бизнес-бота/);
+});
+test('business route checks live ownership and rights, exact receipt and audience before declaring success',()=>{
+ const src=readFileSync('lib/story-app-publisher.js','utf8');
+ const business=src.split('async function postPhotoStoryMtproto(')[1].split('async function verifyBusinessStoryAsOwner(')[0];
+ assert.ok(business.indexOf('update.connection.rights?.manageStories!==true')<business.indexOf('uploadStoryMedia('));
+ assert.ok(business.indexOf('BUSINESS_STORY_OWNER_OR_CONNECTION_MISMATCH')<business.indexOf('uploadStoryMedia('));
+ assert.match(business,/item\?\.randomId\?\.toString\?\.\(\) === randomId\.toString\(\)/);
+ assert.match(business,/verifyBusinessStoryAsOwner/);
+ assert.match(business,/deleteBusinessStory/);
+ assert.match(src,/await verifyTelegramClientOwner\(owner,String\(ownerId\)\)/);
+ const app=readFileSync('api/miniapp.js','utf8'),bot=readFileSync('api/webhook-v7.js','utf8');
+ assert.match(app,/businessPermissionVerified:true/);
+ assert.match(app,/businessVerified:canPublishBusiness/);
+ assert.match(bot,/businessVerified:canBusiness/);
+ assert.match(app,/verificationSession:decrypted.session/);
+ assert.match(bot,/verificationSession:session/);
 });

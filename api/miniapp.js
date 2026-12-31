@@ -2,7 +2,7 @@ import {claimStoryLease,releaseStoryLease} from '../lib/vetogram-story-lease.js'
 import {privateRequestUser} from '../lib/vetogram-private-auth.js';
 import {businessConnectionReadiness} from '../lib/vetogram-business-readiness.js';
 import crypto from 'node:crypto';
-import { publishPhotoStory, publishPhotoStoryUserSession, deleteStoryUserSession, friendlyPublishError, preflightUserStory, storyFailureCode, STORY_PERIOD_SECONDS } from '../lib/story-app-publisher.js';
+import { publishPhotoStory, publishPhotoStoryUserSession, deleteStoryUserSession, friendlyPublishError, preflightUserStory, storyFailureCode, publishWithBusinessFallback, STORY_PERIOD_SECONDS } from '../lib/story-app-publisher.js';
 import {beginStoryVideoUpload,storeStoryVideoChunk,cancelStoryVideoUpload,readStoryVideoUpload} from '../lib/story-video-upload.js';
 import {validateStoryPortalLink} from '../lib/story-portal-media-area.js';
 import {
@@ -594,7 +594,21 @@ export default async function handler(req, res) {
       let gate={checked:false,allowed:settings.userSessionConnected||settings.canStories};
       if(settings.userSessionConnected&&userSessionRow?.session_ciphertext){
         try{const creds=await openJson(userSessionRow.session_ciphertext,'session:'+chatId);const result=await preflightUserStory({session:creds.session,ownerId:String(chatId)});gate={checked:true,allowed:true,remaining:Number(result?.countRemains)||null};}
-        catch(error){const code=storyFailureCode(error);gate={checked:true,allowed:false,code:code||'CHECK_FAILED',reason:telegramOwnerError(error)?.error||(code?friendlyPublishError(code):'Не удалось проверить разрешение Telegram. Повтори проверку.')};console.warn('[story-preflight]',JSON.stringify({code:gate.code}));}
+        catch(error){
+          const code=storyFailureCode(error);
+          if(code==='PREMIUM_ACCOUNT_REQUIRED'&&error.storyPermissionRejectedBeforeUpload===true){
+            const business=await refreshConnection(token,chatId,baseUrl,settings);
+            settings=business.settings;
+            if(business.live&&business.rights&&settings.bc){
+              // A verified business permission is not proof Telegram will
+              // accept a particular publish. Keep the original audience.
+              gate={checked:true,allowed:true,route:'business',personalCode:code,businessPermissionVerified:true};
+              console.info('[story-preflight] verified_business_permission');
+            }
+          }
+          if(!gate.businessPermissionVerified)gate={checked:true,allowed:false,code:code||'CHECK_FAILED',reason:telegramOwnerError(error)?.error||(code?friendlyPublishError(code):'Не удалось проверить разрешение Telegram. Повтори проверку.')};
+          console.warn('[story-preflight]',JSON.stringify({code:code||'CHECK_FAILED',businessPermissionVerified:!!gate.businessPermissionVerified}));
+        }
       }
       return res.status(200).json({ok:true,state:{...publicState(settings),publishGate:gate}});
     }
@@ -739,6 +753,7 @@ export default async function handler(req, res) {
           story = await publishPhotoStory({
             token,
             businessConnectionId: pre.bc,
+            ownerId:String(chatId),
             imageBuffer,
             mediaType,
             videoEdit: mediaType==='video'?body.videoEdit:undefined,
@@ -752,7 +767,10 @@ export default async function handler(req, res) {
           });
         } else {
           const decrypted = await openJson(userSessionRow.session_ciphertext, `session:${chatId}`);
-          story = await publishPhotoStoryUserSession({
+          story = await publishWithBusinessFallback({
+            businessVerified:canPublishBusiness,
+            audience:pre.audience,
+            publishPersonal:()=>publishPhotoStoryUserSession({
             session: decrypted.session,
             ownerId: String(chatId),
             imageBuffer,
@@ -765,6 +783,14 @@ export default async function handler(req, res) {
             excluded: pre.excluded,
             nonce: `${chatId}:${nonce}`,
             protect: pre.protect,
+            }),
+            publishBusiness:async()=>publishPhotoStory({
+              token,businessConnectionId:pre.bc,ownerId:String(chatId),verificationSession:decrypted.session,
+              imageBuffer:mediaType==='video'?await readStoryVideoUpload(chatId,token,body.uploadTicket):imageBuffer,
+              mediaType,videoEdit:mediaType==='video'?body.videoEdit:undefined,caption,
+              audience:pre.audience,selected:pre.selected,excluded:pre.excluded,
+              nonce:`${chatId}:${nonce}`,protect:pre.protect,
+            }),
           });
         }
 
