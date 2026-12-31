@@ -66,6 +66,8 @@ export default async function handler(req,res) {
       return respond(res,403,{error:'Этот Telegram-аккаунт не принадлежит тебе. Отправка заблокирована.'});
     const decrypted=await openJson(session.session_ciphertext,'session:'+userId);
     if(!decrypted?.session)return respond(res,409,{error:'Сессия отсутствует. Переподключи Telegram.'});
+    const voice=action==='send_media'&&body.kind==='voice'
+      ?await (await import('../lib/vetogram-voice-encode.js')).encodeVoice(decodeMediaInput(body)):null;
     const result=await withBackupClient(decrypted.session,async client=>{
       await verifyTelegramClientOwner(client,userId);
       // Stickers are owner-owned account metadata: authentication and owner
@@ -88,7 +90,7 @@ export default async function handler(req,res) {
       if(action==='send_message')
         return sendOwnerMessage(client,dialogs,{ownerId:userId,chatId,message,nonce,replyTo});
       return sendRichTelegramMessage(client,dialogs,{
-        ...body,ownerId:userId,chatId,nonce,replyTo,action,
+        ...body,...voice,ownerId:userId,chatId,nonce,replyTo,action,
       });
     });
     if(['recent_stickers','sticker_sets','sticker_set'].includes(action))

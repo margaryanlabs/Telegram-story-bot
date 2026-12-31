@@ -41,7 +41,7 @@ function notice(message){setText('thread-notice',message);show('thread-notice',B
 function objectUrl(blob){const url=URL.createObjectURL(blob);state.urls.add(url);return url;}
 function releaseUrl(url){if(url){URL.revokeObjectURL(url);state.urls.delete(url);}}
 function resetSession(message){
- state.epoch++;stopVoice(true);for(const ctl of state.controllers)ctl.abort();state.controllers.clear();
+ state.epoch++;cancelRecording();stopVoice(true);photoCache.clear();fullPhotos.clear();photoQueue.clear();photoObserver?.disconnect();mediaGeneration++;for(const ctl of state.controllers)ctl.abort();state.controllers.clear();
  if(mediaRecorder?.state==='recording'){mediaRecorder.onstop=null;mediaRecorder.stop();}recordingStream?.getTracks().forEach(t=>t.stop());recordingStream=null;
  for(const url of state.urls)URL.revokeObjectURL(url);state.urls.clear();
  for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close();
@@ -78,34 +78,42 @@ async function refreshList(next=false){
   state.confirmedDeleted=r.connection?.confirmedDeleted??null;
   setText('total-intercepted-badge',state.confirmedDeleted===null?'Архив':'Сохранено удалённых: '+state.confirmedDeleted);
   if(r.connection?.accountName)setText('account-text',r.connection.accountName+(r.connection.username?' · @'+r.connection.username:''));
-  renderList();
- }catch(e){if(epoch!==state.epoch)return;state.listWarning=e.message;renderList();}
+ }catch(e){if(epoch!==state.epoch)return;state.listWarning=e.message;}
  finally{if(epoch===state.epoch){state.loadingList=false;renderList();if(state.hasMore&&!next&&!state.listWarning)setTimeout(()=>void refreshList(true),750);}}
 }
-const avatarQueue={chat:new Set(),story:new Set()};let avatarTimer,avatarRunning=false;
+const avatarQueue={chat:new Set(),story:new Set()};let avatarTimer;const runningKinds=new Set();
 const imageData=value=>typeof value==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(value);
 const avatarObserver='IntersectionObserver' in window?new IntersectionObserver(entries=>{
  for(const entry of entries)if(entry.isIntersecting){avatarObserver.unobserve(entry.target);queueAvatar(entry.target.dataset.avatarKind,entry.target.dataset.avatarId);}
 },{rootMargin:'120px'}):null;
 function queueAvatar(kind,id){
  const key=kind+':'+id;if(!state.authenticated||state.avatarPending.has(key)||state.avatarFull?.has(key))return;
- avatarQueue[kind].add(String(id));clearTimeout(avatarTimer);avatarTimer=setTimeout(flushAvatars,180);
+ avatarQueue[kind].add(String(id));avatarTimer??=setTimeout(flushAvatars,45);
 }
-async function flushAvatars(){
- if(avatarRunning||!state.authenticated)return;avatarRunning=true;const epoch=state.epoch;
+function flushAvatars(){
+ avatarTimer=null;
+ for(const kind of ['chat','story'])void loadAvatarBatch(kind);
+}
+async function loadAvatarBatch(kind){
+ if(runningKinds.has(kind)||!state.authenticated)return;
+ const ids=[...avatarQueue[kind]].slice(0,10);if(!ids.length)return;
+ const epoch=state.epoch;runningKinds.add(kind);
+ for(const id of ids){avatarQueue[kind].delete(id);state.avatarPending.add(kind+':'+id);}
  try{
-  for(const kind of ['story','chat']){
-   const ids=[...avatarQueue[kind]].slice(0,10);if(!ids.length)continue;
-   ids.forEach(id=>{avatarQueue[kind].delete(id);state.avatarPending.add(kind+':'+id);});
-   try{
-    const r=await request(kind==='story'?'telegram-stories':'telegram-chat-media',{action:'avatars',[kind==='story'?'userIds':'chatIds']:ids},{timeout:30000});
-    if(epoch!==state.epoch)return;
-    state.avatarFull??=new Set();
-    for(const id of ids){const key=kind+':'+id;state.avatarFull.add(key);if(imageData(r.avatars?.[id]))state.avatars.set(key,r.avatars[id]);}
-    for(const node of document.querySelectorAll('[data-avatar-id]')){const value=state.avatars.get(node.dataset.avatarKind+':'+node.dataset.avatarId);if(value)paintAvatar(node,value);}
-   }catch{}finally{if(epoch===state.epoch)ids.forEach(id=>state.avatarPending.delete(kind+':'+id));}
+  const r=await request(kind==='story'?'telegram-stories':'telegram-chat-media',{action:'avatars',[kind==='story'?'userIds':'chatIds']:ids},{timeout:30000});
+  if(epoch!==state.epoch)return;
+  state.avatarFull??=new Set();
+  for(const id of ids){
+   const key=kind+':'+id,value=r.avatars?.[id];if(!imageData(value))continue;
+   state.avatarFull.add(key);state.avatars.set(key,value);
+   for(const node of document.querySelectorAll('[data-avatar-id]'))if(node.dataset.avatarKind===kind&&node.dataset.avatarId===id)paintAvatar(node,value);
+   if(kind==='chat'&&String(state.thread?.id)===id)paintAvatar($('header-avatar'),value);
   }
- }finally{avatarRunning=false;if(epoch===state.epoch&&(avatarQueue.chat.size||avatarQueue.story.size))avatarTimer=setTimeout(flushAvatars,200);}
+ }catch{}finally{
+  runningKinds.delete(kind);
+  if(epoch===state.epoch)for(const id of ids)state.avatarPending.delete(kind+':'+id);
+  if(avatarQueue[kind].size)avatarTimer??=setTimeout(flushAvatars,60);
+ }
 }
 function paintAvatar(node,url){if(!url)return;const img=el('img');img.src=url;img.alt='';img.decoding='async';img.onerror=()=>{if(node.contains(img))node.textContent=node.dataset.initials||'V';};node.replaceChildren(img);}
 function makeAvatar(name,id,kind='chat',hasAvatar=false){
@@ -148,10 +156,10 @@ function chatRow(c,onClick){
  copy.append(first,last);row.append(makeAvatar(c.title,c.id,'chat',c.hasAvatar),copy);row.onclick=onClick;return row;
 }
 async function loadAvatar(chatId){
- if(!chatId||state.avatars.has('chat:'+chatId)||state.avatars.has(chatId)||state.avatarPending.has(chatId)||state.thread?.archiveOnly)return;
- state.avatarPending.add(chatId);const epoch=state.epoch;
+ if(!chatId||state.avatars.has('chat:'+chatId)||state.avatars.has(chatId)||state.avatarPending.has('chat:'+chatId)||state.thread?.archiveOnly)return;
+ state.avatarPending.add('chat:'+chatId);const epoch=state.epoch;
  try{const blob=await request('telegram-chat-media',{action:'avatar',chatId},{binary:true,timeout:18000});if(epoch!==state.epoch||!blob.type.startsWith('image/'))return;state.avatars.set('chat:'+chatId,objectUrl(blob));if(state.thread?.id===chatId)renderHeader();for(const node of document.querySelectorAll('[data-avatar-id]'))if(node.dataset.avatarId===chatId&&node.dataset.avatarKind==='chat')paintAvatar(node,state.avatars.get('chat:'+chatId));}
- catch{}finally{if(epoch===state.epoch)state.avatarPending.delete(chatId);}
+ catch{}finally{if(epoch===state.epoch)state.avatarPending.delete('chat:'+chatId);}
 }
 function applyThread(r,id,prior=[]){
  if(state.thread?.id!==id)return;
@@ -163,8 +171,9 @@ function applyThread(r,id,prior=[]){
 const mergeMessages=(a,b)=>{const map=new Map(a.map(m=>[String(m.id),m]));for(const m of b)map.set(String(m.id),{...map.get(String(m.id)),...m});return [...map.values()].sort((a,b)=>(Date.parse(a.date)||0)-(Date.parse(b.date)||0)||Number(a.id)-Number(b.id));};
 async function openThread(id,title,focusId=null){
  if(state.thread){state.drafts.set(state.thread.id,$('message-input').value);}
- if(state.thread?.id!==id)stopVoice();
- state.thread={id,type:state.chats.find(c=>String(c.id)===id)?.type,title:title||state.chats.find(c=>String(c.id)===id)?.title||'Telegram'};const old=state.cache.get(id);
+ if(mediaRecorder&&state.thread?.id===id)return;
+ if(state.thread?.id!==id){cancelRecording();stopVoice();photoQueue.clear();mediaGeneration++;}
+ pollDelay=6000;pollAfter=Date.now()+6000;state.thread={id,type:state.chats.find(c=>String(c.id)===id)?.type,title:title||state.chats.find(c=>String(c.id)===id)?.title||'Telegram'};const old=state.cache.get(id);
  state.messages=old?.messages||[];state.liveMore=Boolean(old?.liveMore);state.archiveMore=Boolean(old?.archiveMore);state.nextOffset=old?.nextOffset||0;state.archiveOffset=old?.archiveOffset||0;state.canSend=old?.canSend===true;state.reply=null;show('reply-bar',false);state.showDeleted=true;state.loadingThread=true;
  $('message-input').value=state.drafts.get(id)||'';$('app-root').classList.add('thread-open');notice('');renderHeader();renderList();renderThread(true);
  const epoch=state.epoch;
@@ -244,6 +253,8 @@ function makeVoice(m){
 }
 function selectReply(m){state.reply=m.id;setText('reply-text',m.text||mediaNames[m.media]||'Сообщение');show('reply-bar',true);$('message-input').focus();}
 function renderThread(scrollEnd=false,keepTop=false){
+ photoObserver?.disconnect();
+ if(state.thread&&state.cache.has(state.thread.id))state.cache.get(state.thread.id).messages=state.messages;
  const root=$('messages-container'),oldHeight=root.scrollHeight,oldTop=root.scrollTop,nearBottom=oldHeight-oldTop-root.clientHeight<150;
  root.replaceChildren();
  if(!state.thread){root.append(el('div','empty-chat','Выбери переписку'));return;}
@@ -260,7 +271,10 @@ function renderThread(scrollEnd=false,keepTop=false){
   else if(m.sender&&!m.out&&['group','channel'].includes(state.thread.type))bubble.append(el('span','msg-label',m.sender));
   if(m.replyTo)bubble.append(el('span','msg-label','Ответ на сообщение'));
   if(m.text)bubble.append(el('span','msg-text',m.text));
-  if(m.media==='voice'){bubble.classList.add('voice-bubble');bubble.append(makeVoice(m));}else if(m.media){const btn=el('button','media-button',(mediaNames[m.media]||'Медиа')+(m.deleted&&!m.mediaAvailable?' · недоступно':' ›'));btn.disabled=Boolean(m.deleted&&!m.mediaAvailable);btn.onclick=()=>openMedia(m);if(imageData(m.photoPreview)){const thumb=el('img','message-photo-preview');thumb.src=m.photoPreview;thumb.alt='Фото · открыть';thumb.loading='lazy';thumb.decoding='async';btn.replaceChildren(thumb,el('span','','Открыть фото'));}bubble.append(btn);}
+  if(m.media==='voice'){bubble.classList.add('voice-bubble');bubble.append(makeVoice(m));}else if(m.media){const btn=el('button','media-button',(mediaNames[m.media]||'Медиа')+(m.deleted&&!m.mediaAvailable?' · недоступно':' ›'));btn.disabled=Boolean(m.deleted&&!m.mediaAvailable);btn.onclick=()=>openMedia(m);const livePhoto=m.media==='photo'&&!m.deleted&&!m.preservedOnly&&!m.spoiler&&!m.ttlSeconds;
+  const preview=(livePhoto&&photoCache.get(state.thread.id+':'+m.id))||m.photoPreview;
+  if(livePhoto&&!photoCache.has(state.thread.id+':'+m.id)){btn.dataset.photoId=String(m.id);photoObserver?.observe(btn);}
+  if(imageData(preview)){const thumb=el('img','message-photo-preview');thumb.src=preview;thumb.alt='Фото · открыть';thumb.loading='lazy';thumb.decoding='async';btn.replaceChildren(thumb,el('span','','Открыть фото'));}bubble.append(btn);}
   const meta=el('div','msg-meta');if(m.edited)meta.append(el('span','','изменено'));meta.append(el('time','',time(m.date)));
   if(!m.deleted&&!m.preservedOnly&&state.canSend){const reply=el('button','reply-button','↶');reply.type='button';reply.setAttribute('aria-label','Ответить на сообщение');reply.title='Ответить';reply.onclick=()=>selectReply(m);meta.append(reply);bubble.ondblclick=e=>{if(!e.target.closest('button'))selectReply(m);};}
   bubble.append(meta);row.append(bubble);root.append(row);
@@ -281,11 +295,13 @@ async function pollThread(){
  if(!state.authenticated||!state.thread||document.hidden||state.loadingThread||state.polling||state.inFlight||!state.canSend||state.storyBusy||$('story-composer-modal').open||$('story-viewer-modal').open|| (innerWidth<768&&!$('app-root').classList.contains('thread-open')))return;
  state.polling=true;const id=state.thread.id,epoch=state.epoch;
  try{const r=await request('telegram-chat-updates',{action:'poll_thread',chatId:id},{timeout:22000});if(epoch!==state.epoch||state.thread?.id!==id)return;
- const merged=mergeMessages(state.messages,r.messages||[]);if(JSON.stringify(merged)!==JSON.stringify(state.messages)){state.messages=merged;renderThread();renderHeader();}}
- catch(e){if(epoch===state.epoch&&state.thread?.id===id&&e.status===429)notice(e.message);}
+ const merged=mergeMessages(state.messages,r.messages||[]);const changed=JSON.stringify(merged)!==JSON.stringify(state.messages);
+ pollDelay=changed?6000:Math.min(24000,pollDelay+3000);pollAfter=Date.now()+pollDelay;
+ if(changed){state.messages=merged;renderThread();renderHeader();}}
+ catch(e){if(epoch===state.epoch&&state.thread?.id===id&&e.status===429){pollAfter=Date.now()+60000;notice(e.message);}}
  finally{if(epoch===state.epoch)state.polling=false;}
 }
-$('btn-mobile-back').onclick=()=>{stopVoice();$('app-root').classList.remove('thread-open');show('right-drawer',false);if(state.hasMore)void refreshList(true);};
+$('btn-mobile-back').onclick=()=>{cancelRecording();stopVoice();$('app-root').classList.remove('thread-open');show('right-drawer',false);if(state.hasMore)void refreshList(true);};
 $('btn-ghost-toggle').onclick=()=>{state.showDeleted=!state.showDeleted;renderHeader();renderThread();};
 $('btn-cancel-reply').onclick=()=>{state.reply=null;show('reply-bar',false);};
 $('chat-search').oninput=renderList;
@@ -319,23 +335,55 @@ function renderDrawer(){
  if(!items.length){node.append(el('div','list-state',state.drawer==='media'?'Нет доступных медиа.':'Нет сохранённых удалений.'));return;}
  for(const m of items){const card=el('button','drawer-card');card.append(el('strong','',m.text||m.preview||mediaNames[m.media]||'Сообщение'),el('small','',day(m.date||m.deletedAt)+' '+time(m.date||m.deletedAt)));card.onclick=()=>{if(state.drawer==='media')void openMedia(m);else if(state.thread){focusMessage(m.id);if(innerWidth<1050)show('right-drawer',false);}else void openThread(String(m.chatId),m.chatTitle,m.messageId);};node.append(card);}
 }
+const photoCache=new Map(),photoQueue=new Set(),fullPhotos=new Map();
+let photoTimer,photoBusy=false,mediaGeneration=0;
+const photoObserver='IntersectionObserver'in window?new IntersectionObserver(entries=>{
+ for(const e of entries)if(e.isIntersecting&&e.target.isConnected){
+  photoObserver.unobserve(e.target);photoQueue.add(Number(e.target.dataset.photoId));
+  photoTimer??=setTimeout(loadPhotos,100);
+ }
+},{root:$('messages-container'),rootMargin:'160px'}):null;
+async function loadPhotos(){
+ photoTimer=null;
+ if(photoBusy||!state.thread||!state.authenticated)return;
+ const epoch=state.epoch,chatId=state.thread.id,messageIds=[...photoQueue].slice(0,6);
+ if(!messageIds.length)return;
+ messageIds.forEach(id=>photoQueue.delete(id));photoBusy=true;
+ try{
+  const r=await request('telegram-chat-media',{action:'previews',chatId,messageIds});
+  if(epoch!==state.epoch||state.thread?.id!==chatId)return;
+  const root=$('messages-container'),bottom=root.scrollHeight-root.scrollTop-root.clientHeight<100;
+  for(const id of messageIds){
+   const src=r.photos?.[id];if(!imageData(src))continue;
+   const btn=root.querySelector('[data-photo-id="'+id+'"]');if(!btn)continue;
+   photoCache.set(chatId+':'+id,src);if(photoCache.size>60)photoCache.delete(photoCache.keys().next().value);
+   const img=el('img','message-photo-preview');img.alt='Открыть фото';img.decoding='async';
+   if(bottom)img.onload=()=>{if(img.isConnected&&root.scrollHeight-root.scrollTop-root.clientHeight<330)root.scrollTop=root.scrollHeight;};
+   img.src=src;btn.replaceChildren(img);
+  }
+ }catch{}finally{photoBusy=false;if(photoQueue.size)photoTimer??=setTimeout(loadPhotos,120);}
+}
 async function openMedia(message){
  if(!state.thread)return;const epoch=state.epoch,id=state.thread.id;
+ const generation=++mediaGeneration,key=id+':'+message.id,live=message.media==='photo'&&!message.deleted&&!message.preservedOnly;
  releaseUrl(mediaUrl);mediaUrl=null;$('media-content').replaceChildren(el('div','list-state','Загружаю защищённое медиа…'));setText('media-title',mediaNames[message.media]||'Вложение');$('media-dialog').showModal();
- try{const blob=message.deleted||message.preservedOnly
+ const small=live&&(photoCache.get(key)||message.photoPreview);
+ if(imageData(small)){const img=el('img');img.src=small;img.alt='Загрузка фото';$('media-content').replaceChildren(img);}
+ try{const blob=live&&fullPhotos.has(key)?fullPhotos.get(key):message.deleted||message.preservedOnly
    ?await request('privacy-media?'+new URLSearchParams({chatId:id,messageId:message.id}),null,{binary:true})
    :await request('telegram-chat-media',{chatId:id,messageId:message.id,action:message.media==='photo'?'photo':'attachment'},{binary:true});
- if(epoch!==state.epoch||!$('media-dialog').open)return;
+ if(epoch!==state.epoch||generation!==mediaGeneration||!$('media-dialog').open)return;
+ if(live&&blob.type==='image/jpeg'&&blob.size<=4194304){fullPhotos.set(key,blob);if(fullPhotos.size>4)fullPhotos.delete(fullPhotos.keys().next().value);}
  const safe=/^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm)|audio\/(mpeg|ogg|mp4|webm|wav))($|;)/i.test(blob.type);
  mediaUrl=objectUrl(blob);const node=$('media-content');node.replaceChildren();
  if(safe){const media=el(blob.type.startsWith('image/')?'img':blob.type.startsWith('video/')?'video':'audio');media.src=mediaUrl;media.controls=true;media.alt='Медиа';media.playsInline=true;node.append(media);}
  else{const a=el('a','primary','Скачать файл');a.href=mediaUrl;a.download='vetogram-attachment';node.append(a);}
- }catch(e){if(epoch===state.epoch&&$('media-dialog').open)$('media-content').replaceChildren(el('p','small',e.message));}
+ }catch(e){if(epoch===state.epoch&&generation===mediaGeneration&&$('media-dialog').open)$('media-content').replaceChildren(el('p','small',e.message));}
 }
 $('media-dialog').addEventListener('close',()=>{releaseUrl(mediaUrl);mediaUrl=null;$('media-content').replaceChildren();});
 function readData(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(Error('Не удалось прочитать файл'));reader.readAsDataURL(file);});}
 async function send(file=null,kind=null,duration=0){
- if(state.inFlight||!state.canSend||!state.thread)return;const text=$('message-input').value.trim();if(!text&&!file)return;
+ if(state.inFlight||!state.canSend||!state.thread||mediaRecorder?.state==='recording')return;const text=kind==='voice'?'':$('message-input').value.trim();if(!text&&!file)return;
  const epoch=state.epoch,id=state.thread.id,replyTo=state.reply,key=[id,text,replyTo,file?.name,file?.size,file?.lastModified].join(':');
  const nonce=state.retry?.key===key?state.retry.nonce:crypto.randomUUID();
  state.inFlight=true;renderHeader();notice('Отправляю…');
@@ -347,23 +395,49 @@ async function send(file=null,kind=null,duration=0){
   const r=await request('telegram-send',payload,{timeout:45000});
   if(epoch!==state.epoch||state.thread?.id!==id)return;
   if(!r.sent)throw Object.assign(Error('Нет подтверждения Telegram. Проверь чат перед повтором.'),{uncertain:true});
-  $('message-input').value='';state.drafts.delete(id);state.reply=null;state.retry=null;show('reply-bar',false);notice('');state.messages=mergeMessages(state.messages,[{id:r.messageId,date:new Date().toISOString(),out:true,text,media:file?payload.kind:null}]);renderThread(true);toast('Telegram подтвердил отправку');
+  if(kind!=='voice'){$('message-input').value='';state.drafts.delete(id);}state.reply=null;state.retry=null;show('reply-bar',false);notice('');state.messages=mergeMessages(state.messages,[{id:r.messageId,date:new Date().toISOString(),out:true,text,media:file?payload.kind:null,voiceDuration:kind==='voice'?duration:null}]);pollDelay=6000;pollAfter=Date.now()+6000;renderThread(true);toast('Telegram подтвердил отправку');
  }catch(e){if(epoch===state.epoch&&state.thread?.id===id){if(e.uncertain||e instanceof TypeError)state.retry={key,nonce};notice(e.message);}}
  finally{if(epoch===state.epoch){state.inFlight=false;renderHeader();}}
 }
 $('composer').onsubmit=e=>{e.preventDefault();void send();};
 $('message-input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&innerWidth>=768){e.preventDefault();void send();}};
 $('chat-file-input').onchange=e=>{const file=e.target.files[0];e.target.value='';if(file&&confirm('Отправить файл «'+file.name+'» в этот чат?'))void send(file);};
+let recordTimer,recordGeneration=0;
+if(!$('voice-cancel')){
+ const cancel=el('button','reply-button','Отменить запись');cancel.id='voice-cancel';cancel.hidden=true;cancel.type='button';$('composer').before(cancel);
+}
+function cancelRecording(){
+ recordGeneration++;clearInterval(recordTimer);
+ if(mediaRecorder){mediaRecorder.onstop=null;if(mediaRecorder.state==='recording')mediaRecorder.stop();}
+ recordingStream?.getTracks().forEach(t=>t.stop());recordingStream=null;mediaRecorder=null;recordingChunks=[];
+ $('btn-send-voice').replaceChildren(icon('mic'));show('voice-cancel',false);notice('');
+}
+$('voice-cancel').onclick=cancelRecording;
 $('btn-send-voice').onclick=async()=>{
  if(mediaRecorder?.state==='recording'){mediaRecorder.stop();return;}
+ if(!state.thread||!state.canSend||state.inFlight)return;
  if(!navigator.mediaDevices||!window.MediaRecorder){toast('Запись голоса недоступна в этом браузере');return;}
- const id=state.thread?.id,epoch=state.epoch;
- try{recordingStream=await navigator.mediaDevices.getUserMedia({audio:true});if(epoch!==state.epoch||state.thread?.id!==id){recordingStream.getTracks().forEach(t=>t.stop());return;}
- const mime=['audio/ogg;codecs=opus','audio/webm;codecs=opus','audio/webm'].find(x=>MediaRecorder.isTypeSupported(x));mediaRecorder=new MediaRecorder(recordingStream,mime?{mimeType:mime}:undefined);recordingChunks=[];recordStarted=Date.now();
- mediaRecorder.ondataavailable=e=>{if(e.data.size)recordingChunks.push(e.data);};
- mediaRecorder.onstop=()=>{recordingStream.getTracks().forEach(t=>t.stop());recordingStream=null;$('btn-send-voice').replaceChildren(icon('mic'));if(epoch!==state.epoch||state.thread?.id!==id)return;const type=mediaRecorder.mimeType.split(';')[0],duration=Math.max(1,(Date.now()-recordStarted)/1000);const file=new File(recordingChunks,'voice.'+(type.includes('ogg')?'ogg':'webm'),{type});if(confirm('Отправить записанное голосовое?'))void send(file,'voice',duration);else notice('');};
- mediaRecorder.start();setText('btn-send-voice','■');notice('Запись… нажми ещё раз, чтобы остановить.');}
- catch(e){toast('Не удалось включить микрофон');recordingStream?.getTracks().forEach(t=>t.stop());}
+ const epoch=state.epoch,id=state.thread.id,generation=++recordGeneration;
+ try{
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+  if(generation!==recordGeneration||epoch!==state.epoch||state.thread?.id!==id){stream.getTracks().forEach(t=>t.stop());return;}
+  recordingStream=stream;
+  const mime=['audio/ogg;codecs=opus','audio/webm;codecs=opus','audio/webm','audio/mp4'].find(x=>MediaRecorder.isTypeSupported(x));
+  const recorder=mediaRecorder=new MediaRecorder(stream,{...(mime?{mimeType:mime}:{}),audioBitsPerSecond:40000});
+  recordingChunks=[];recordStarted=Date.now();
+  recorder.ondataavailable=e=>{if(generation===recordGeneration&&e.data.size)recordingChunks.push(e.data);};
+  recorder.onerror=()=>{if(generation===recordGeneration){cancelRecording();toast('Запись прервана');}};
+  recorder.onstop=()=>{
+   if(generation!==recordGeneration||epoch!==state.epoch||state.thread?.id!==id)return;
+   const type=recorder.mimeType.split(';')[0],duration=Math.min(70,Math.ceil((Date.now()-recordStarted)/1000));
+   const file=new File(recordingChunks,'voice.'+(type.split('/')[1]||'webm'),{type});
+   cancelRecording();if(!file.size)return toast('Запись пустая');
+   if(confirm('Отправить голосовое · '+fmtSeconds(duration)+'?'))void send(file,'voice',duration);
+  };
+  recorder.start();setText('btn-send-voice','■');show('voice-cancel',true);
+  const tick=()=>{const elapsed=Math.floor((Date.now()-recordStarted)/1000);notice('Запись '+fmtSeconds(elapsed)+' / 1:10 · ■ Остановить');if(elapsed>=69&&recorder.state==='recording')recorder.stop();};
+  tick();recordTimer=setInterval(tick,500);
+ }catch(e){if(generation===recordGeneration){cancelRecording();toast('Не удалось включить микрофон');}}
 };
 async function refreshStories(){
  if(state.storyListBusy)return;state.storyListBusy=true;const epoch=state.epoch;
@@ -495,6 +569,7 @@ window.addEventListener('appinstalled',()=>{show('install-welcome',false);show('
 window.addEventListener('online',()=>{if(state.authenticated){void refreshList();void refreshStories();void pollThread();}else void startAuth();});
 window.addEventListener('offline',()=>toast('Нет сети · данные не обновляются'));
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state.authenticated)void pollThread();});
-setInterval(()=>void pollThread(),28000);
+let pollDelay=6000,pollAfter=0;
+setInterval(()=>{if(Date.now()>=pollAfter&&!document.hidden&&!state.polling){pollAfter=Date.now()+pollDelay;void pollThread();}},2000);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/private/sw.js',{scope:'/private/',updateViaCache:'none'}).then(r=>r.update()).catch(()=>{});
 void startAuth();
