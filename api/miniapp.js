@@ -2,7 +2,7 @@ import {claimStoryLease,releaseStoryLease} from '../lib/vetogram-story-lease.js'
 import {privateRequestUser} from '../lib/vetogram-private-auth.js';
 import {businessConnectionReadiness} from '../lib/vetogram-business-readiness.js';
 import crypto from 'node:crypto';
-import { publishPhotoStory, publishPhotoStoryUserSession, deleteStoryUserSession, friendlyPublishError, preflightUserStory, storyFailureCode, publishWithBusinessFallback, assertBusinessStoryAudience, STORY_PERIOD_SECONDS } from '../lib/story-app-publisher.js';
+import { publishPhotoStory, publishPhotoStoryUserSession, deleteStoryUserSession, friendlyPublishError, preflightUserStory, storyFailureCode, publishWithBusinessFallback, assertBusinessStoryAudience, businessStoryAudienceAllowed, STORY_PERIOD_SECONDS } from '../lib/story-app-publisher.js';
 import {beginStoryVideoUpload,storeStoryVideoChunk,cancelStoryVideoUpload,readStoryVideoUpload} from '../lib/story-video-upload.js';
 import {validateStoryPortalLink} from '../lib/story-portal-media-area.js';
 import {
@@ -751,15 +751,20 @@ export default async function handler(req, res) {
 
       try {
         let story;
-        if(canPublishBusiness&&!canPublishUserSession&&pre.audience!=='standard')assertBusinessStoryAudience(pre.audience,pre.selected,pre.excluded);
-        if(mediaType==='video' && canPublishBusiness && (pre.audience==='standard'||!canPublishUserSession)) imageBuffer=await readStoryVideoUpload(chatId,token,body.uploadTicket);
+        // Explicit, confirmed public-only action can use the working business
+        // publisher immediately, without retrying the rejected personal route.
+        const confirmedPublicBusiness=body.privatePwa===true&&body.publicBusinessConfirmed===true&&businessStoryAudienceAllowed(pre.audience,pre.selected,pre.excluded);
+        const directBusiness=canPublishBusiness&&(pre.audience==='standard'||!canPublishUserSession||confirmedPublicBusiness);
+        if(directBusiness&&pre.audience!=='standard')assertBusinessStoryAudience(pre.audience,pre.selected,pre.excluded);
+        if(mediaType==='video' && directBusiness) imageBuffer=await readStoryVideoUpload(chatId,token,body.uploadTicket);
         // Prefer the verified owner session for explicit audiences, especially
         // contact IDs without usernames. Bot API defaults are not native UI privacy.
-        if (canPublishBusiness && (pre.audience==='standard'||!canPublishUserSession)) {
+        if (directBusiness) {
           story = await publishPhotoStory({
             token,
             businessConnectionId: pre.bc,
             ownerId:String(chatId),
+            verificationSession:canPublishUserSession?(await openJson(userSessionRow.session_ciphertext,`session:${chatId}`)).session:undefined,
             imageBuffer,
             mediaType,
             videoEdit: mediaType==='video'?body.videoEdit:undefined,

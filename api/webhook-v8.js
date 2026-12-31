@@ -154,10 +154,15 @@ export default async function handler(req, res) {
     if (success) {
       const parts = [
         '✅ Story опубликована',
-        `👁 ${audienceLabel(after)}`,
+        `👁 ${resultPayload.publicStory===true?'🌍 Все · публично':audienceLabel(after)}`,
       ];
-      if (after.excludedCount) parts.push(`🚫 Исключений: ${after.excludedCount}`);
+      if (resultPayload.publicStory!==true&&after.excludedCount) parts.push(`🚫 Исключений: ${after.excludedCount}`);
       if (after.protect) parts.push('🛡 Защита включена');
+      if(resultPayload.publicStory===true){
+        parts.push('История публична. Открой её в Telegram и измени аудиторию.');
+        const username=String(message?.from?.username||'');
+        if(/^[A-Za-z0-9_]{1,64}$/.test(username)&&Number.isInteger(Number(resultPayload.story_id))&&Number(resultPayload.story_id)>0)parts.push('https://t.me/'+username+'/s/'+Number(resultPayload.story_id));
+      }
       await bestEffortUi('story_published_notice',()=>editMessage(token, chatId, progressMessage.message_id, parts.join('\n')));
     } else if (resultPayload?.duplicate) {
       await bestEffortUi('story_duplicate_notice',()=>editMessage(token, chatId, progressMessage.message_id, 'Повторная отправка не выполнена. Проверь свои Stories в Telegram.'));

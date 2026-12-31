@@ -1,7 +1,7 @@
 import {claimStoryLease,releaseStoryLease} from '../lib/vetogram-story-lease.js';
 import crypto from 'node:crypto';
 const CONTROL_BUILD = '20261021-vetogram-identity-v1';
-import {publishPhotoStory,publishPhotoStoryUserSession,friendlyPublishError,storyFailureCode,publishWithBusinessFallback,assertBusinessStoryAudience} from '../lib/story-app-publisher.js';
+import {publishPhotoStory,publishPhotoStoryUserSession,friendlyPublishError,storyFailureCode,publishWithBusinessFallback,assertBusinessStoryAudience,businessStoryAudienceAllowed} from '../lib/story-app-publisher.js';
 import {getViewerSession} from '../lib/viewer-sync-store.js';
 import {openJson} from '../lib/viewer-sync-crypto.js';
 import {
@@ -149,6 +149,12 @@ function defaultSettings() {
   };
 }
 
+function publicStorySettings(settings){
+  return {...settings,audience:'all',selected:[],excluded:[],picking:'',pickerMessage:null};
+}
+const PUBLIC_STORY_MODE_TEXT=`🌍 Публичная публикация включена.
+
+Отправь фото или видео — историю смогут увидеть все. После публикации открой свою историю в Telegram и измени аудиторию. Настройки сохранятся для следующих отправок.`;
 function inlineMenu(settings = {}, origin = '') {
   const active = settings.audience || 'standard';
   const mark = (mode, label) => active === mode ? `✅ ${label}` : label;
@@ -169,6 +175,7 @@ function inlineMenu(settings = {}, origin = '') {
     return {
       inline_keyboard: [
         ...chatPathButtons,
+        [{text:'🌍 Публиковать публично',callback_data:'pub:all'}],
         [{text:'Мои контакты',callback_data:'aud:contacts'},{text:'Близкие друзья',callback_data:'aud:close'}],
         [{text:'Все',callback_data:'aud:all'},{text:'Выбранные',callback_data:'pick:selected'}],
         [{ text: '⌁ Аккаунт и Stories · подключение', callback_data: 'view:connect' }],
@@ -185,6 +192,7 @@ function inlineMenu(settings = {}, origin = '') {
   return {
     inline_keyboard: [
       ...chatPathButtons,
+      [{text:businessStoryAudienceAllowed(active,[],settings.excluded||[])?'✓ Публичная публикация':'🌍 Публиковать публично',callback_data:'pub:all'}],
       [
         { text: mark('all', '🌍 Все'), callback_data: 'aud:all' },
         { text: mark('contacts', '👥 Мои контакты'), callback_data: 'aud:contacts' },
@@ -943,7 +951,12 @@ export default async function handler(req, res) {
       settings = { ...settings, panel: messageId };
       await saveSettings(token, chatId, origin, settings);
 
-      if (action.startsWith('aud:')) {
+      if(action==='pub:all'){
+        if(settings.processing&&settings.processingAt&&Date.now()-settings.processingAt<340000){await showPanel(token,chatId,origin,settings,'Дождись завершения предыдущей публикации.',messageId);res.status(200).json({ok:false,busy:true});return;}
+        const next=publicStorySettings(settings);
+        await saveSettings(token,chatId,origin,next);
+        await showPanel(token,chatId,origin,next,PUBLIC_STORY_MODE_TEXT,messageId);
+      }else if (action.startsWith('aud:')) {
         const audience = action.slice(4);
         const allowed = ['all', 'contacts', 'close', 'standard'];
         if (!allowed.includes(audience)) {
@@ -1052,6 +1065,16 @@ export default async function handler(req, res) {
       await saveSettings(token, chatId, origin, next);
       await showFreshPanel(token, chatId, origin, next);
       res.status(200).json({ ok: true });
+      return;
+    }
+
+    if(command==='/public'){
+      if(settings.processing&&settings.processingAt&&Date.now()-settings.processingAt<340000){await showPanel(token,chatId,origin,settings,'Дождись завершения предыдущей публикации.');res.status(200).json({ok:false,busy:true});return;}
+      const next=publicStorySettings(settings);
+      await clearReplyKeyboard(token,chatId);
+      await saveSettings(token,chatId,origin,next);
+      await showFreshPanel(token,chatId,origin,next,PUBLIC_STORY_MODE_TEXT);
+      res.status(200).json({ok:true,audience:'all'});
       return;
     }
 
@@ -1357,7 +1380,10 @@ export default async function handler(req, res) {
       const payload={mediaType:image.mediaType||'photo',caption:image.caption,audience:pre.audience,selected:pre.audience==='selected'?pre.selected:[],excluded:pre.excluded,nonce:'bot:'+chatId+':'+message.message_id,protect:pre.protect};
       const session=canUserSession?(await openJson(sessionRow.session_ciphertext,'session:'+chatId)).session:null;
       const publishBusiness=async()=>{assertBusinessStoryAudience(payload.audience,payload.selected,payload.excluded);return publishPhotoStory({...payload,imageBuffer:await downloadTelegramFile(token,image.fileId),token,businessConnectionId:connectionId,ownerId:String(chatId),verificationSession:session});};
-      const story=canUserSession
+      const directPublicBusiness=canBusiness&&businessStoryAudienceAllowed(payload.audience,payload.selected,payload.excluded);
+      const story=directPublicBusiness
+        ? await publishBusiness()
+        : canUserSession
         ? await publishWithBusinessFallback({
           businessVerified:canBusiness,audience:payload.audience,selected:payload.selected,excluded:payload.excluded,
           publishPersonal:async()=>publishPhotoStoryUserSession({...payload,loadImageBuffer:()=>downloadTelegramFile(token,image.fileId),session,ownerId:String(chatId)}),
@@ -1398,8 +1424,8 @@ export default async function handler(req, res) {
         console.warn('Deep Intelligence story tracking skipped', error?.message || error);
       });
       const cleaned = [...skippedExcluded, ...skippedSelected];
-      await showPanel(token, chatId, origin, next, `✅ Story опубликована\n\n👁 ${audienceLabel(next.audience, next.selected)}${next.excluded?.length ? `\n🚫 Кроме: ${next.excluded.map(u => `@${u}`).join(', ')}` : ''}${next.protect ? '\n🛡 Защита включена' : ''}${cleaned.length ? `\n\n🧹 Удалил из приватности неактуальные usernames: ${cleaned.map(u => `@${u}`).join(', ')}` : ''}\n\n📸 Отправь следующее фото или видео — настройки сохранятся.`).catch(()=>{});
-      res.status(200).json({ ok: true, story_id: story.id, transport: story.transport });
+      await showPanel(token, chatId, origin, next, `✅ Story опубликована\n\n👁 ${audienceLabel(next.audience, next.selected)}${next.excluded?.length ? `\n🚫 Кроме: ${next.excluded.map(u => `@${u}`).join(', ')}` : ''}${next.protect ? '\n🛡 Защита включена' : ''}${cleaned.length ? `\n\n🧹 Удалил из приватности неактуальные usernames: ${cleaned.map(u => `@${u}`).join(', ')}` : ''}\n\n${next.audience==='all'&&!next.excluded?.length?'🌍 История публична. Измени аудиторию в Telegram.\n\n':''}📸 Отправь следующее фото или видео — настройки сохранятся.`).catch(()=>{});
+      res.status(200).json({ ok: true, story_id: story.id, transport: story.transport,publicStory:next.audience==='all'&&!next.excluded?.length });
       return;
     }
 
