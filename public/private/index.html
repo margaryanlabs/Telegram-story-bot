@@ -12,8 +12,8 @@
 <link rel="manifest" href="/private/manifest.webmanifest">
 <link rel="icon" href="/private/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/private/icon-192.png">
-<link rel="stylesheet" href="/private/private.css">
-<script src="/private/private.js" defer></script>
+<link rel="stylesheet" href="/private/private-v2.css">
+<script src="/private/private-v2.js" defer></script>
 </head>
 <body class="app-shell">
 <div id="welcome-screen" class="welcome">
@@ -31,14 +31,14 @@
       <form id="login-form"><input id="pair-code" autocomplete="off" spellcheck="false" placeholder="Код входа" required><button class="primary" type="submit">Войти</button></form>
       <button id="pair-restart" class="subtle">Получить новый код</button>
     </div>
-    <button id="install-welcome" class="subtle" hidden>Установить VETOGRAM</button>
+    <button id="install-welcome" class="subtle">Установить VETOGRAM</button>
   </section>
 </div>
 <div id="app-root" class="app-root" hidden>
   <aside id="sidebar" class="sidebar-panel">
     <header class="sidebar-head">
       <button class="brand" id="brand-menu" aria-label="VETOGRAM Private — настройки"><img src="/private/icon.svg" alt=""><span>VETOGRAM <small>Private</small></span></button>
-      <div class="actions"><button id="btn-theme-toggle" class="icon" title="Сменить тему" aria-label="Сменить тему">◐</button><button id="btn-open-story-composer-top" class="icon" title="Выложить историю" aria-label="Выложить историю">⊕</button></div>
+      <div class="actions"><button id="install-top" class="install-top" title="Установить PWA" aria-label="Установить VETOGRAM"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg><span>Установить</span></button><button id="btn-theme-toggle" class="icon" title="Сменить тему" aria-label="Сменить тему">◐</button><button id="btn-open-story-composer-top" class="icon" title="Выложить историю" aria-label="Выложить историю">⊕</button></div>
     </header>
     <section class="stories-block"><div class="section-label"><span>СТОРИС</span><span id="stories-count-label">Загрузка…</span></div><div id="stories-strip" class="stories-strip"></div></section>
     <div class="search-block">
@@ -123,5 +123,5 @@
 <dialog id="media-dialog" class="dialog media-dialog"><header><span id="media-title">Медиа</span><button data-close="media-dialog" class="icon" aria-label="Закрыть">×</button></header><div id="media-content"></div></dialog>
 <div id="toast" role="status" hidden></div>
 <noscript>Для работы VETOGRAM требуется JavaScript.</noscript>
-</body>
+<dialog id="install-dialog" class="modal"><div class="modal-head"><strong>Установить VETOGRAM</strong><button class="icon" data-close="install-dialog" aria-label="Закрыть">×</button></div><p class="small">Android: открой эту страницу в Chrome (если открыта внутри Telegram, нажми ⋮ → Открыть в Chrome). В меню Chrome выбери «Установить приложение» или «Добавить на главный экран».</p><p class="small">iPhone: Safari → Поделиться → На экран «Домой».</p><p class="small">Открой иконку VETOGRAM на экране телефона — Mini App больше не нужен.</p></dialog></body>
 </html>

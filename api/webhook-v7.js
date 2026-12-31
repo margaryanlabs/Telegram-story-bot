@@ -1,3 +1,4 @@
+import {claimStoryLease,releaseStoryLease} from '../lib/vetogram-story-lease.js';
 import crypto from 'node:crypto';
 const CONTROL_BUILD = '20261021-vetogram-identity-v1';
 import {publishPhotoStory,publishPhotoStoryUserSession,friendlyPublishError} from '../lib/story-app-publisher.js';
@@ -29,6 +30,7 @@ async function tg(token, method, body = {}) {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+    signal:AbortSignal.timeout(15000),
   });
   let data;
   try { data = await response.json(); } catch { data = null; }
@@ -151,10 +153,11 @@ function inlineMenu(settings = {}, origin = '') {
   const active = settings.audience || 'standard';
   const mark = (mode, label) => active === mode ? `✅ ${label}` : label;
   const exc = settings.excluded?.length || 0;
-  const ready = Boolean(settings.canStories);
+  const ready = Boolean(settings.canStories || settings.userSessionConnected || settings.audience!=='standard');
   // A Business connection is NOT needed just to read chats through an authorized
   // personal session. Put both user journeys above the unrelated Stories controls.
   const chatPathButtons = origin ? [
+    [{text:'VETOGRAM Private · приложение',url:new URL('/private/index.html',origin).toString()}],
     [{ text: '💬 Мои чаты · номер / QR', web_app: { url: ghostAppUrl(origin, { screen:'telegram' }) } }],
     [{ text: '↶ Anti-Delete · подключить', web_app: { url: ghostAppUrl(origin, { screen:'privacy' }) } }],
   ] : [
@@ -166,6 +169,8 @@ function inlineMenu(settings = {}, origin = '') {
     return {
       inline_keyboard: [
         ...chatPathButtons,
+        [{text:'Мои контакты',callback_data:'aud:contacts'},{text:'Близкие друзья',callback_data:'aud:close'}],
+        [{text:'Все',callback_data:'aud:all'},{text:'Выбранные',callback_data:'pick:selected'}],
         [{ text: '⌁ Аккаунт и Stories · подключение', callback_data: 'view:connect' }],
         ...(origin ? [[
           { text: '↶ Посмотреть сохранённые удаления', web_app: { url: ghostAppUrl(origin, { screen:'chats', filter:'deleted' }) } },
@@ -176,7 +181,7 @@ function inlineMenu(settings = {}, origin = '') {
     };
   }
 
-  const connectionText = '✅ Telegram подключён';
+  const connectionText = settings.canStories?'✓ Telegram Business':'Проверить подключение';
   return {
     inline_keyboard: [
       ...chatPathButtons,
@@ -251,6 +256,8 @@ async function getStoredSettings(token, chatId) {
         lastStory: url.searchParams.get('ls') || null,
         history: decodeHistory(url.searchParams.get('hist')),
         processing: url.searchParams.get('pr') === '1',
+        processingAt:Number(url.searchParams.get('prt')||0),processingNonce:url.searchParams.get('prn')||null,
+        lastPublishNonce:url.searchParams.get('pn')||null,
         protect: url.searchParams.get('prot') === '1',
       };
     }
@@ -275,7 +282,8 @@ async function saveSettings(token, chatId, origin, settings) {
   if (settings.lastMessage) url.searchParams.set('lm', String(settings.lastMessage));
   if (settings.lastStory) url.searchParams.set('ls', String(settings.lastStory));
   if (settings.history?.length) url.searchParams.set('hist', encodeHistory(settings.history));
-  if (settings.processing) url.searchParams.set('pr', '1');
+  if(settings.lastPublishNonce)url.searchParams.set('pn',settings.lastPublishNonce);
+  if (settings.processing) {url.searchParams.set('pr', '1');if(settings.processingAt)url.searchParams.set('prt',String(settings.processingAt));if(settings.processingNonce)url.searchParams.set('prn',settings.processingNonce);}
   if (settings.protect) url.searchParams.set('prot', '1');
 
   await tg(token, 'setChatMenuButton', {
@@ -303,10 +311,8 @@ async function clearReplyKeyboard(token, chatId) {
 }
 
 function homeText(settings) {
-  const firstRun = '◉ Vetogram · выбери, что нужно\n\n'
-    + '💬 ОТКРЫТЬ МОИ ЧАТЫ\nНажми «Мои чаты», подключи свой Telegram по номеру + коду или QR. Telegram Business не нужен.\n\n'
-    + '↶ СОХРАНЯТЬ УДАЛЁННЫЕ СООБЩЕНИЯ\nНажми «Anti-Delete». Для автоматического получения новых сообщений подключи @Vetotg_bot в Telegram → Настройки → Telegram для бизнеса → Чат-боты и выбери личные чаты. Premium не требуется.\n\n'
-    + 'Разрешения выдаются в самом Telegram. Ранее удалённые сообщения восстановить нельзя.';
+  const firstRun = 'VETOGRAM Private\n\nВыбери аудиторию и отправь фото или видео сюда — история публикуется прямо из чата.\n\nАудитория: '+audienceLabel(settings.audience,settings.selected)+(settings.excluded?.length?'\nИсключено: '+settings.excluded.length:'')+'\n\nПриложение открывается отдельно. Для входа по номеру или QR Telegram Business не нужен.\nAnti-Delete — для автоматического получения новых сообщений из выбранных чатов. Ранее удалённые сообщения восстановить нельзя.';
+
   if (!settings.bc) return firstRun;
 
   if (!settings.canStories) {
@@ -648,7 +654,7 @@ function businessConnectionIdFromActivity(update) {
 
 async function downloadTelegramFile(token, fileId) {
   let file; try{file=await tg(token,'getFile',{file_id:fileId});}catch(error){if(/file is too big/i.test(error.message))throw Error('Telegram Bot API не скачивает файлы больше 20 МБ. Загрузи исходное видео через Mini App или отправь до 20 МБ.');throw error;}
-  const response = await fetch(`https://api.telegram.org/file/bot${token}/${file.file_path}`);
+  const response = await fetch(`https://api.telegram.org/file/bot${token}/${file.file_path}`,{signal:AbortSignal.timeout(45000)});
   if (!response.ok) throw new Error(`Не удалось скачать изображение: HTTP ${response.status}`);
   return Buffer.from(await response.arrayBuffer());
 }
@@ -738,6 +744,7 @@ export default async function handler(req, res) {
     }
   }
   const origin = originFromRequest(req);
+  let storyLease=null,storyLeaseOwner=null;
 
   try {
     const activityConnectionId = businessConnectionIdFromActivity(update);
@@ -1041,7 +1048,7 @@ export default async function handler(req, res) {
     if (webAppData === 'storypilot:home' || command === '/start' || text === '🚀 Старт') {
       await clearReplyKeyboard(token, chatId);
       const refreshed = await refreshConnection(token, chatId, origin, settings);
-      const next = { ...refreshed.settings, picking: '', pickerMessage: null, processing: false };
+      const next = { ...refreshed.settings, picking: '', pickerMessage: null };
       await saveSettings(token, chatId, origin, next);
       await showFreshPanel(token, chatId, origin, next);
       res.status(200).json({ ok: true });
@@ -1306,13 +1313,13 @@ export default async function handler(req, res) {
       if (current.lastMessage === message.message_id) {
         const duplicateText = current.lastStory
           ? `✅ Эта Story уже опубликована (#${current.lastStory}). Дубликат не создаю.`
-          : '⏳ Эта Story уже обрабатывается. Дубликат не создаю.';
+          : 'Результат этой отправки ещё не подтверждён. Проверь свои Stories; дубликат не создаю.';
         await showPanel(token, chatId, origin, current, duplicateText);
         res.status(200).json({ ok: true, duplicate: true, story_id: current.lastStory || null });
         return;
       }
 
-      if(current.processing){await showPanel(token,chatId,origin,current,'Предыдущая публикация ещё обрабатывается.');res.status(200).json({ok:false});return;}
+      if(current.processing&&current.processingAt&&Date.now()-current.processingAt<340000){await showPanel(token,chatId,origin,current,'Предыдущая публикация ещё обрабатывается. Проверь результат в Telegram.');res.status(200).json({ok:false});return;}
       const connection = connectionId?await tg(token,'getBusinessConnection',{business_connection_id:connectionId}).catch(()=>null):null;
       if (connection && (!message?.from?.id || String(connection?.user?.id)!==String(message.from.id) ||
           String(connection?.id)!==String(connectionId)))
@@ -1328,27 +1335,19 @@ export default async function handler(req, res) {
         return;
       }
 
+      if(String(process.env.VETO_STORAGE_PROVIDER||'').toLowerCase()==='neon'){
+        const lease=crypto.randomUUID();if(!await claimStoryLease(chatId,lease)){await showPanel(token,chatId,origin,current,'Другая операция Telegram ещё выполняется. Подожди немного.');res.status(200).json({ok:false,busy:true});return;}storyLease=lease;storyLeaseOwner=chatId;
+      }
       const pre = {
         ...current,
         bc: connectionId,
         canStories: true,
         lastMessage: message.message_id,
         lastStory: null,
-        processing: true,
+        processing: true,processingAt:Date.now(),processingNonce:'bot:'+message.message_id,
       };
       await saveSettings(token, chatId, origin, pre);
-      await showPanel(
-        token,
-        chatId,
-        origin,
-        pre,
-        pre.audience === 'standard'
-          ? '⏳ Публикую Story через Telegram…'
-          : '⏳ Проверяю аудиторию и публикую Story…'
-      );
-
       console.log('Vetogram publish start', {
-        chat_id: chatId,
         audience: pre.audience,
         selected_count: pre.selected?.length || 0,
         excluded_count: pre.excluded?.length || 0,
@@ -1362,10 +1361,8 @@ export default async function handler(req, res) {
         : await publishPhotoStory({...payload,token,businessConnectionId:connectionId});
 
       console.log('Vetogram publish success', {
-        chat_id: chatId,
         audience: pre.audience,
         transport: story.transport,
-        story_id: String(story.id),
       });
 
       const skippedExcluded = story.skippedExcluded || [];
@@ -1378,7 +1375,7 @@ export default async function handler(req, res) {
         selected: (pre.selected || []).filter(u => !skippedSelected.includes(u)),
       };
       next.history = appendHistory(next, story);
-      await saveSettings(token, chatId, origin, next);
+      await saveSettings(token, chatId, origin, next).catch(()=>console.warn('[story-publish] confirmed_menu_save_failed'));
 
       const postedAt = new Date();
       const watchHours = Math.max(48, Number(process.env.VIEWER_WATCH_HOURS || 72));
@@ -1396,7 +1393,7 @@ export default async function handler(req, res) {
         console.warn('Deep Intelligence story tracking skipped', error?.message || error);
       });
       const cleaned = [...skippedExcluded, ...skippedSelected];
-      await showPanel(token, chatId, origin, next, `✅ Story опубликована\n\n👁 ${audienceLabel(next.audience, next.selected)}${next.excluded?.length ? `\n🚫 Кроме: ${next.excluded.map(u => `@${u}`).join(', ')}` : ''}${next.protect ? '\n🛡 Защита включена' : ''}${cleaned.length ? `\n\n🧹 Удалил из приватности неактуальные usernames: ${cleaned.map(u => `@${u}`).join(', ')}` : ''}\n\n📸 Отправь следующее фото или видео — настройки сохранятся.`);
+      await showPanel(token, chatId, origin, next, `✅ Story опубликована\n\n👁 ${audienceLabel(next.audience, next.selected)}${next.excluded?.length ? `\n🚫 Кроме: ${next.excluded.map(u => `@${u}`).join(', ')}` : ''}${next.protect ? '\n🛡 Защита включена' : ''}${cleaned.length ? `\n\n🧹 Удалил из приватности неактуальные usernames: ${cleaned.map(u => `@${u}`).join(', ')}` : ''}\n\n📸 Отправь следующее фото или видео — настройки сохранятся.`).catch(()=>{});
       res.status(200).json({ ok: true, story_id: story.id, transport: story.transport });
       return;
     }
@@ -1433,6 +1430,6 @@ export default async function handler(req, res) {
       }
     }
     res.status(200).json({ ok: false, error: description });
-  }
+  } finally{if(storyLease&&typeof releaseStoryLease==='function')await releaseStoryLease(storyLeaseOwner,storyLease).catch(()=>{});}
 }
 

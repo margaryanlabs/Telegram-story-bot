@@ -1,3 +1,4 @@
+import {profilePreview,photoPreview,dialogFolders,matchFolders} from '../lib/vetogram-private-inbox.js';
 import {privateRequestUser} from '../lib/vetogram-private-auth.js';
 import { openJson } from '../lib/viewer-sync-crypto.js';
 import { validateTelegramMiniApp } from '../lib/telegram-miniapp-auth.js';
@@ -294,6 +295,11 @@ export default async function handler(req,res){
             const account=await verifyTelegramClientOwner(client,userId);
             // Bounded cursor-independent retrieval, never return access hashes.
             const {start,count}=dialogPageBounds(page);
+            if(body.privatePwa===true){
+              const limit=body.full===true?MAX_DIALOGS:65;
+              const [dialogs,folders]=await Promise.all([client.getDialogs({limit}),dialogFolders(client).catch(()=>null)]);
+              return {chats:dialogs.map(d=>{const chat=dialogInfo(d);chat.unreadMark=Boolean(d.dialog?.unreadMark);chat.muted=Number(d.dialog?.notifySettings?.muteUntil||0)>Date.now()/1000;return {...chat,...profilePreview(d.entity),folderIds:matchFolders(chat,d.entity,folders||[])};}),folders:folders?.map(({id,title})=>({id,title}))||null,hasMore:dialogs.length>=limit&&limit<MAX_DIALOGS,truncated:limit===MAX_DIALOGS&&dialogs.length===MAX_DIALOGS,account};
+            }
             const dialogs=await client.getDialogs({limit:Math.min(MAX_DIALOGS,start+count+1)});
             return {chats:dialogs.slice(start,start+count).map(dialogInfo),
               hasMore:dialogs.length>start+count,account};
@@ -327,6 +333,7 @@ export default async function handler(req,res){
       return respond(res,200,{
         chats:orderChatRows(chats).map(chat=>({...chat,inbox:inboxSignals(chat)})),page,hasMore:Boolean(live.hasMore),limit:MAX_DIALOGS,
         updatedAt:new Date().toISOString(),warning,
+        ...(body.privatePwa===true?{folders:live.folders,foldersUnavailable:live.folders===null,truncated:Boolean(live.truncated)}:{}),
         archivedThreads:history.length,scope:'owner-cloud-chats',isCopy:false,
         connection:{verified:Boolean(live.account?.verified),
           source:live.account?.verified?'telegram-live':'owner-scoped-veto-archive',
@@ -363,7 +370,7 @@ export default async function handler(req,res){
           const oldest=Number(slice.at(-1)?.id||0);
           return {
             chat:dialogInfo(dialog),
-            messages:slice.map(m=>messageInfo(m,kind(dialog)==='group')).filter(Boolean).reverse(),
+            messages:slice.map(m=>{const info=messageInfo(m,kind(dialog)==='group');return info&&body.privatePwa===true?{...info,photoPreview:photoPreview(m.photo||m.media?.photo)}:info;}).filter(Boolean).reverse(),
             hasMore:received.length>MESSAGE_PAGE&&oldest>1,
             nextOffsetId:oldest>0&&oldest<(cursor||Number.MAX_SAFE_INTEGER)?oldest:null,
           };

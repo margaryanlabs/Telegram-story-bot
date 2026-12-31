@@ -1,3 +1,4 @@
+import {batchProfilePhotos} from '../lib/vetogram-private-inbox.js';
 import {privateRequestUser} from '../lib/vetogram-private-auth.js';
 import { validateTelegramMiniApp } from '../lib/telegram-miniapp-auth.js';
 import { getViewerSession } from '../lib/viewer-sync-store.js';
@@ -70,7 +71,9 @@ export default async function handler(req,res){
   try { body=typeof req.body==='string'?JSON.parse(req.body):req.body||{}; }
   catch { return deny(res,400,'Некорректный запрос'); }
   const chatId=String(body.chatId||''),action=String(body.action||'');
-  if(!validId(chatId)||!['avatar','photo','attachment'].includes(action))
+  const batch=action==='avatars';
+  const ids=batch&&Array.isArray(body.chatIds)?[...new Set(body.chatIds.map(String))]:[];
+  if(batch?(!ids.length||ids.length>10||ids.some(id=>!validId(id))):(!validId(chatId)||!['avatar','photo','attachment'].includes(action)))
     return deny(res,400,'Некорректное фото или чат');
   const userId=String(owner.id);
   try{
@@ -84,6 +87,11 @@ export default async function handler(req,res){
       await verifyTelegramClientOwner(client,userId);
       // Never accept peer/access hashes from the browser: the dialog must be
       // reachable in the authenticated owner's real Telegram account.
+      if(batch){
+        const recent=await client.getDialogs({limit:65});
+        const dialogs=ids.some(id=>!recent.some(d=>safeId(d.id)===id))?await client.getDialogs({limit:MAX_DIALOGS}):recent;
+        return {avatars:await batchProfilePhotos(client,dialogs.filter(d=>ids.includes(safeId(d.id))).map(d=>[safeId(d.id),d.entity]))};
+      }
       const recent=await client.getDialogs({limit:60});
       let dialog=recent.find(d=>safeId(d?.id)===chatId);
       if(!dialog){
@@ -100,6 +108,7 @@ export default async function handler(req,res){
       const bytes=Buffer.isBuffer(raw)?raw:raw instanceof Uint8Array?Buffer.from(raw):null;
       return bytes&&bytes.length>0&&bytes.length<=max?{buffer:bytes,mime:'image/jpeg'}:null;
     });
+    if(batch&&result)return res.status(200).json({ok:true,avatars:result.avatars});
     if(!result)return deny(res,404,'Вложение недоступно или превышает лимит 4 МБ');
     res.setHeader('Content-Type',result.mime);
     res.setHeader('Content-Disposition',action==='attachment'?'attachment; filename="storylab-attachment.bin"':'inline');

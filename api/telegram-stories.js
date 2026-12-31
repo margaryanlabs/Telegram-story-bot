@@ -1,3 +1,4 @@
+import {profilePreview,batchProfilePhotos,photoPreview} from '../lib/vetogram-private-inbox.js';
 import {privateRequestUser} from '../lib/vetogram-private-auth.js';
 import { Api } from 'teleproto';
 import { openJson } from '../lib/viewer-sync-crypto.js';
@@ -72,7 +73,7 @@ async function ownerSession(ownerId) {
   return creds?.session || null;
 }
 
-async function downloadContactStory(client, story, user) {
+async function downloadContactStory(client, story, user, options={}) {
   const entity = await client.getInputEntity(user);
   const fetched = await invokeStoryFetch(client,new Api.stories.GetStoriesByID({
     peer:entity,id:[Number(story.id)],
@@ -86,6 +87,13 @@ async function downloadContactStory(client, story, user) {
     ? String(media.document.mimeType || 'video/mp4').toLowerCase()
     : media?.photo ? 'image/jpeg' : '';
   if (!['image/jpeg','video/mp4','video/webm'].includes(mime)) return null;
+  if(options.info){return {mime,size:Number(media?.document?.size||0),poster:photoPreview(media?.photo||{sizes:media?.document?.thumbs})};}
+  if(options.chunk!==undefined){
+    const size=Number(media?.document?.size||0),offset=Number(options.chunk),length=Math.min(2*1024*1024,size-offset);
+    if(!size||size>100*1024*1024||!Number.isSafeInteger(offset)||offset<0||offset%(2*1024*1024)!==0||length<=0)return null;
+    const parts=[];let total=0;for await(const part of client.iterDownload(media,{offset,limit:length,requestSize:512*1024})){parts.push(part);total+=part.length;if(total>=length)break;}
+    const buffer=Buffer.concat(parts).subarray(0,length);return buffer.length===length?{buffer,mime}:null;
+  }
   if (Number(media?.document?.size || 0) > STORY_MEDIA_LIMIT_BYTES)
     throw new Error('STORY_MEDIA_TOO_LARGE');
   const raw = await client.downloadMedia(media, {
@@ -113,10 +121,12 @@ export default async function handler(req,res) {
   try { body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {}); }
   catch { return respond(res,400,{error:'Некорректный запрос'}); }
   const action = String(body.action || 'list');
-  if (!['list','media'].includes(action))
+  if (!['list','media','avatars','media_info','media_chunk'].includes(action))
     return respond(res,400,{error:'Неизвестная операция'});
-  if (action === 'media' && (!validTelegramId(body.userId) || !validStoryId(body.storyId)))
+  if (['media','media_info','media_chunk'].includes(action) && (!validTelegramId(body.userId) || !validStoryId(body.storyId)))
     return respond(res,400,{error:'Неверная история'});
+  const ids=action==='avatars'&&Array.isArray(body.userIds)?[...new Set(body.userIds.map(String))]:[];
+  if(action==='avatars'&&(!ids.length||ids.length>10||ids.some(id=>!validTelegramId(id))))return respond(res,400,{error:'Неверные контакты'});
   const ownerId = String(owner.id);
   try {
     const session = await ownerSession(ownerId);
@@ -125,9 +135,13 @@ export default async function handler(req,res) {
       await verifyTelegramClientOwner(client,ownerId);
       const snapshot = await loadVisibleContactStories(client);
       const contacts = normalizeContactStories(snapshot);
+      if(action==='avatars'){
+        const visible=new Set(contacts.map(p=>p.userId));
+        return respond(res,200,{avatars:await batchProfilePhotos(client,snapshot.users.filter(u=>ids.includes(telegramId(u.id))&&visible.has(telegramId(u.id))).map(u=>[telegramId(u.id),u]))});
+      }
       if (action === 'list') {
         return respond(res,200,{
-          contacts,partial:snapshot.partial,
+          contacts:body.privatePwa===true?contacts.map(p=>{const entry=snapshot.peerStories.find(x=>telegramId(x.peer?.userId)===p.userId);return {...p,...profilePreview(snapshot.users.find(u=>telegramId(u.id)===p.userId)),stories:p.stories.map(story=>{const media=entry?.stories?.find(x=>Number(x.id)===story.id)?.media;return {...story,poster:photoPreview(media?.photo||{sizes:media?.document?.thumbs}),size:Number(media?.document?.size||0)};})};}):contacts,partial:snapshot.partial,
           viewMode:'ghost-no-receipt',
           updatedAt:new Date().toISOString(),
         });
@@ -142,6 +156,16 @@ export default async function handler(req,res) {
       // AyuGram-style Ghost View: fetching media is separate from marking
       // stories read or incrementing views. Never emit either write RPC here.
       // Reactions/replies are not implemented: those can reveal the viewer.
+      if(action==='media_info'||action==='media_chunk'){
+        const part=await downloadContactStory(client,story,user,action==='media_info'?{info:true}:{chunk:body.offset});
+        if(!part)return respond(res,404,{error:'История удалена или недоступна.'});
+        if(action==='media_info')return respond(res,200,{mime:part.mime,size:part.size,poster:part.poster});
+        res.setHeader('X-Veto-Story-Mode','ghost-no-receipt');
+        res.setHeader('Content-Type',part.mime);
+        res.setHeader('Content-Disposition','inline');
+        res.setHeader('Content-Length',String(part.buffer.length));
+        return res.status(200).end(part.buffer);
+      }
       const file = await downloadContactStory(client,story,user);
       if (!file) return respond(res,404,{error:'История удалена или недоступна.'});
       // UI requires an explicit no-receipt mode header before rendering media.

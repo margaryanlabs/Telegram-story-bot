@@ -1,3 +1,4 @@
+import {waitUntil} from '@vercel/functions';
 import {createPairGrant} from '../lib/vetogram-private-auth.js';
 import crypto from 'node:crypto';
 import v7Handler from './webhook-v7.js';
@@ -13,6 +14,7 @@ async function tg(token, method, body = {}) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
+      signal:AbortSignal.timeout(10000),
     });
     const data = await response.json().catch(() => null);
     return data?.ok ? data.result : null;
@@ -126,31 +128,17 @@ export default async function handler(req, res) {
   const pickerCancel = ownPrivateChat && (text === '✖️ Отмена' || text === '✖️ Отмена выбора');
   const imageMessage = ownPrivateChat && isSupportedImageMessage(message);
 
-  // Capture picker prompt before v7 clears its state, so cleanup remains reliable.
-  const before = (pickerResult || pickerCancel || imageMessage) && chatId
-    ? (await bestEffortUi('prior_picker_state',()=>getStoredState(token, chatId))) || {}
-    : {};
-
-  let progressMessage = null;
-  if (imageMessage && chatId) {
-    progressMessage = await bestEffortUi('story_progress',()=>tg(token, 'sendMessage', {
-      chat_id: chatId,
-      text: '⏳ Публикую Story…',
-      disable_notification: true,
-    }));
+  async function processUpdate(){
+  const before=(pickerResult||pickerCancel||imageMessage)&&chatId?(await bestEffortUi('prior_picker_state',()=>getStoredState(token,chatId)))||{}:{};
+  let progressMessage=null;
+  if(imageMessage&&chatId){
+    progressMessage=await bestEffortUi('story_progress',()=>tg(token,'sendMessage',{chat_id:chatId,text:'Публикация · проверяю аудиторию и медиа…',disable_notification:true}));
   }
-
-  // Capture the v7 JSON result without changing the HTTP response Telegram receives.
-  let resultPayload = null;
-  const originalJson = typeof res.json === 'function' ? res.json.bind(res) : null;
-  if (originalJson) {
-    res.json = (payload) => {
-      resultPayload = payload;
-      return originalJson(payload);
-    };
-  }
-
-  await v7Handler(req, res);
+  // Capture v7's final response. Do not finish the runtime before its Telegram
+  // result message and cleanup have been sent.
+  let resultPayload=null,statusCode=200;
+  const delegated={status(code){statusCode=code;return this;},json(payload){resultPayload=payload;return this;},setHeader(){}};
+  await v7Handler(req,delegated);
 
   // Native picker is useful, but its helper messages should disappear after the choice.
   if ((pickerResult || pickerCancel) && chatId) {
@@ -172,9 +160,20 @@ export default async function handler(req, res) {
       if (after.protect) parts.push('🛡 Защита включена');
       await bestEffortUi('story_published_notice',()=>editMessage(token, chatId, progressMessage.message_id, parts.join('\n')));
     } else if (resultPayload?.duplicate) {
-      await bestEffortUi('story_duplicate_notice',()=>editMessage(token, chatId, progressMessage.message_id, '✅ Эта Story уже обработана — дубликат не создаю.'));
+      await bestEffortUi('story_duplicate_notice',()=>editMessage(token, chatId, progressMessage.message_id, 'Повторная отправка не выполнена. Проверь свои Stories в Telegram.'));
     } else {
-      await bestEffortUi('story_failed_notice',()=>editMessage(token, chatId, progressMessage.message_id, '❌ Story не опубликована. Причина показана в VETO Telegram.'));
+      await bestEffortUi('story_failed_notice',()=>editMessage(token, chatId, progressMessage.message_id, resultPayload?.busy?'Другая публикация ещё выполняется.':resultPayload?.error?'Не удалось подтвердить публикацию. Проверь сообщение с причиной.':'История не опубликована. Проверь аудиторию и подключение.'));
     }
   }
+  return {statusCode,payload:resultPayload||{ok:false}};
+  }
+  if(imageMessage&&typeof waitUntil==='function'&&process.env.VERCEL==='1'){
+    // Telegram receives an acknowledgement immediately; Vercel keeps the
+    // original invocation alive for video preprocessing and the final notice.
+    const task=processUpdate().catch(()=>console.warn('[story-publish] background_failed'));
+    waitUntil(task);
+    return res.status(200).json({ok:true,accepted:true});
+  }
+  const result=await processUpdate();
+  return res.status(result.statusCode).json(result.payload);
 }
