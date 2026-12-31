@@ -1,7 +1,7 @@
 import {claimStoryLease,releaseStoryLease} from '../lib/vetogram-story-lease.js';
 import crypto from 'node:crypto';
 const CONTROL_BUILD = '20261021-vetogram-identity-v1';
-import {publishPhotoStory,publishPhotoStoryUserSession,friendlyPublishError,storyFailureCode,publishWithBusinessFallback,assertBusinessStoryAudience,businessStoryAudienceAllowed} from '../lib/story-app-publisher.js';
+import {publishPhotoStory,publishPhotoStoryUserSession,friendlyPublishError,storyFailureCode,publishWithBusinessFallback,assertBusinessStoryAudience,businessStoryAudienceAllowed,ownerPublicStoryMode,applyOwnerPublicStoryMode} from '../lib/story-app-publisher.js';
 import {getViewerSession} from '../lib/viewer-sync-store.js';
 import {openJson} from '../lib/viewer-sync-crypto.js';
 import {
@@ -176,8 +176,10 @@ function inlineMenu(settings = {}, origin = '') {
       inline_keyboard: [
         ...chatPathButtons,
         [{text:'🌍 Публиковать публично',callback_data:'pub:all'}],
-        [{text:'Мои контакты',callback_data:'aud:contacts'},{text:'Близкие друзья',callback_data:'aud:close'}],
-        [{text:'Все',callback_data:'aud:all'},{text:'Выбранные',callback_data:'pick:selected'}],
+        ...(!settings.ownerPublicStoryMode?[
+          [{text:'Мои контакты',callback_data:'aud:contacts'},{text:'Близкие друзья',callback_data:'aud:close'}],
+          [{text:'Все',callback_data:'aud:all'},{text:'Выбранные',callback_data:'pick:selected'}],
+        ]:[]),
         [{ text: '⌁ Аккаунт и Stories · подключение', callback_data: 'view:connect' }],
         ...(origin ? [[
           { text: '↶ Посмотреть сохранённые удаления', web_app: { url: ghostAppUrl(origin, { screen:'chats', filter:'deleted' }) } },
@@ -193,6 +195,7 @@ function inlineMenu(settings = {}, origin = '') {
     inline_keyboard: [
       ...chatPathButtons,
       [{text:businessStoryAudienceAllowed(active,[],settings.excluded||[])?'✓ Публичная публикация':'🌍 Публиковать публично',callback_data:'pub:all'}],
+      ...(!settings.ownerPublicStoryMode?[
       [
         { text: mark('all', '🌍 Все'), callback_data: 'aud:all' },
         { text: mark('contacts', '👥 Мои контакты'), callback_data: 'aud:contacts' },
@@ -205,6 +208,7 @@ function inlineMenu(settings = {}, origin = '') {
         { text: `🚫 Исключить${exc ? ` (${exc})` : ''}`, callback_data: 'pick:exclude' },
         { text: '🧹 Очистить', callback_data: 'exclude:clear' },
       ],
+      ]:[]),
       [
         { text: settings.protect ? '🛡 Защита: ВКЛ' : '🛡 Защита: ВЫКЛ', callback_data: 'protect:toggle' },
         { text: settings.lastStory ? '🗑 Удалить Story' : '🗑 Нет Story', callback_data: 'story:delete' },
@@ -250,7 +254,7 @@ async function getStoredSettings(token, chatId) {
       const bc = url.searchParams.get('bc') || null;
       const canStoriesParam = url.searchParams.get('cs');
       const canReadMessagesParam = url.searchParams.get('cr');
-      return {
+      return applyOwnerPublicStoryMode({
         bc,
         canStories: canStoriesParam === null ? Boolean(bc) : canStoriesParam === '1',
         canReadMessages: canReadMessagesParam === '1',
@@ -267,13 +271,14 @@ async function getStoredSettings(token, chatId) {
         processingAt:Number(url.searchParams.get('prt')||0),processingNonce:url.searchParams.get('prn')||null,
         lastPublishNonce:url.searchParams.get('pn')||null,
         protect: url.searchParams.get('prot') === '1',
-      };
+      },chatId);
     }
   } catch {}
-  return defaultSettings();
+  return applyOwnerPublicStoryMode(defaultSettings(),chatId);
 }
 
 async function saveSettings(token, chatId, origin, settings) {
+  settings=applyOwnerPublicStoryMode(settings,chatId);
   const url = new URL('/studio.html', origin);
   url.searchParams.set('v', CONTROL_BUILD);
   url.searchParams.set('cs', settings.canStories ? '1' : '0');
@@ -951,7 +956,10 @@ export default async function handler(req, res) {
       settings = { ...settings, panel: messageId };
       await saveSettings(token, chatId, origin, settings);
 
-      if(action==='pub:all'){
+      if(ownerPublicStoryMode(chatId)&&(action.startsWith('aud:')||['pick:selected','pick:exclude','exclude:clear'].includes(action))){
+        const next=applyOwnerPublicStoryMode(settings,chatId);
+        await showPanel(token,chatId,origin,next,PUBLIC_STORY_MODE_TEXT,messageId);
+      }else if(action==='pub:all'){
         if(settings.processing&&settings.processingAt&&Date.now()-settings.processingAt<340000){await showPanel(token,chatId,origin,settings,'Дождись завершения предыдущей публикации.',messageId);res.status(200).json({ok:false,busy:true});return;}
         const next=publicStorySettings(settings);
         await saveSettings(token,chatId,origin,next);
@@ -1375,6 +1383,7 @@ export default async function handler(req, res) {
         selected_count: pre.selected?.length || 0,
         excluded_count: pre.excluded?.length || 0,
         transport: pre.audience === 'standard' ? 'bot-api' : 'mtproto',
+        owner_public_mode:ownerPublicStoryMode(chatId),
       });
 
       const payload={mediaType:image.mediaType||'photo',caption:image.caption,audience:pre.audience,selected:pre.audience==='selected'?pre.selected:[],excluded:pre.excluded,nonce:'bot:'+chatId+':'+message.message_id,protect:pre.protect};
